@@ -1,0 +1,19 @@
+[Unit]
+Description=Run jobhunt every day at 10:00
+Documentation=man:systemd.timer(5)
+
+[Timer]
+# Fires in the SYSTEM timezone. Check it with `timedatectl` before trusting
+# this — a server left on UTC will fire at 10:00 UTC, not 10:00 local.
+OnCalendar=*-*-* 10:00:00
+
+# Catch up a run missed while the machine was off or rebooting.
+Persistent=true
+
+# Don't hit every job board at the same second as everyone else.
+RandomizedDelaySec=180
+AccuracySec=1min
+Unit=jobhunt.service
+
+[Install]
+WantedBy=timers.target

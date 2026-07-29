@@ -1,0 +1,25 @@
+# Secrets
+.env
+credentials/
+*service-account*.json
+
+# Generated data
+data/
+output/
+logs/
+*.db
+*.db-wal
+*.db-shm
+
+# Legacy state file, superseded by the SQLite dedupe index
+seen_jobs.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/

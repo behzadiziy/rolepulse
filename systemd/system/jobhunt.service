@@ -1,0 +1,48 @@
+[Unit]
+Description=jobhunt — daily multi-track job crawl
+Documentation=file://@INSTALL_DIR@/DEPLOY.md
+# The crawl is useless without DNS; wait for real connectivity.
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=@RUN_USER@
+Group=@RUN_USER@
+WorkingDirectory=@INSTALL_DIR@
+ExecStart=@INSTALL_DIR@/.venv/bin/python -m jobhunt run --notify
+TimeoutStartSec=20min
+
+# A board outage or DNS hiccup at exactly 10:00 shouldn't cost a whole day.
+Restart=on-failure
+RestartSec=5min
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=jobhunt
+
+# ── Hardening ────────────────────────────────────────────────────────────────
+# The process needs outbound HTTPS and write access to three directories.
+# Nothing else, so nothing else is reachable.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+# ProtectSystem=strict makes the whole filesystem read-only; these are the
+# only paths the crawl is allowed to write.
+ReadWritePaths=@INSTALL_DIR@/data @INSTALL_DIR@/output @INSTALL_DIR@/logs
+
+[Install]
+WantedBy=multi-user.target

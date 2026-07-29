@@ -1,0 +1,24 @@
+[Unit]
+Description=jobhunt — daily multi-track job crawl
+Documentation=file://@PROJECT_DIR@/README.md
+# The crawl is useless without DNS; wait for real connectivity, not just for
+# the network stack to exist.
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=@PROJECT_DIR@
+ExecStart=@PROJECT_DIR@/scripts/run_daily.sh
+TimeoutStartSec=20min
+
+# A transient board outage or DNS hiccup at exactly 10:00 shouldn't cost a day.
+Restart=on-failure
+RestartSec=5min
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=jobhunt
+
+[Install]
+WantedBy=default.target
