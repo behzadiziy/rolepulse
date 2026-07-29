@@ -108,6 +108,39 @@ def test_in_batch_dedupe_collapses_repeats():
 
 # ── date parsing ─────────────────────────────────────────────────────────────
 
+def test_project_root_tracks_the_package_not_the_cwd():
+    """PROJECT_ROOT anchors every path (db, output, logs, credentials).
+
+    It must be derived from where the package actually lives, so that running
+    from another directory can't silently point the install at the wrong tree.
+    """
+    import jobhunt
+    from jobhunt.config import PROJECT_ROOT
+
+    assert PROJECT_ROOT == Path(jobhunt.__file__).resolve().parent.parent
+    assert (PROJECT_ROOT / "jobhunt").is_dir()
+
+
+def test_relative_credentials_path_resolves_against_the_project():
+    """A relative GOOGLE_CREDENTIALS_FILE must mean the same file whether the
+    caller is systemd, a cron shell, or an interactive login."""
+    import os
+
+    from jobhunt.config import PROJECT_ROOT, _sheets_settings
+
+    previous = os.environ.get("GOOGLE_CREDENTIALS_FILE")
+    os.environ["GOOGLE_CREDENTIALS_FILE"] = "credentials/service-account.json"
+    try:
+        settings = _sheets_settings()
+        assert settings.credentials_file == PROJECT_ROOT / "credentials/service-account.json"
+        assert settings.credentials_file.is_absolute()
+    finally:
+        if previous is None:
+            os.environ.pop("GOOGLE_CREDENTIALS_FILE", None)
+        else:
+            os.environ["GOOGLE_CREDENTIALS_FILE"] = previous
+
+
 def test_parse_date_handles_every_source_format():
     assert parse_date("2026-07-01T10:00:00Z") is not None
     assert parse_date("Tue, 01 Jul 2026 10:00:00 +0000") is not None

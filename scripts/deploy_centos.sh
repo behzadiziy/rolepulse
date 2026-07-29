@@ -75,7 +75,15 @@ if [[ ! -x "$INSTALL_DIR/.venv/bin/python" ]]; then
   "$PYTHON" -m venv "$INSTALL_DIR/.venv"
 fi
 "$INSTALL_DIR/.venv/bin/pip" install --quiet --upgrade pip
-"$INSTALL_DIR/.venv/bin/pip" install --quiet -r "$INSTALL_DIR/requirements.txt"
+
+# Editable install rather than a bare `pip install -r requirements.txt`.
+# It pins the package to $INSTALL_DIR and provides the `jobhunt` console
+# script, which — unlike `python -m jobhunt` — never picks up a stray
+# jobhunt/ directory from the caller's cwd.
+"$INSTALL_DIR/.venv/bin/pip" install --quiet -e "$INSTALL_DIR"
+
+JOBHUNT_BIN="$INSTALL_DIR/.venv/bin/jobhunt"
+[[ -x "$JOBHUNT_BIN" ]] || die "Editable install did not produce $JOBHUNT_BIN"
 
 # ── 5. Ownership and permissions ─────────────────────────────────────────────
 log "Setting ownership and permissions"
@@ -102,7 +110,9 @@ fi
 
 # ── 8. Report ────────────────────────────────────────────────────────────────
 log "Environment check"
-sudo -u "$RUN_USER" "$INSTALL_DIR/.venv/bin/python" -m jobhunt doctor || true
+# Run from $INSTALL_DIR via the console script so paths resolve against the
+# install, not against whatever directory the deploy was launched from.
+(cd "$INSTALL_DIR" && sudo -u "$RUN_USER" "$JOBHUNT_BIN" doctor) || true
 
 cat <<EOF
 
@@ -118,10 +128,13 @@ Next:
        sudo -u $RUN_USER vi $INSTALL_DIR/.env
        sudo install -o $RUN_USER -g $RUN_USER -m600 \\
             service-account.json $INSTALL_DIR/credentials/service-account.json
-  2. Re-check:   sudo -u $RUN_USER $INSTALL_DIR/.venv/bin/python -m jobhunt doctor
+  2. Re-check:   sudo -u $RUN_USER $JOBHUNT_BIN doctor
   3. Test once:  sudo systemctl start jobhunt.service
                  sudo journalctl -u jobhunt -n 40 --no-pager
   4. Enable:     sudo systemctl enable --now jobhunt.timer
                  systemctl list-timers jobhunt.timer
+
+Always invoke it as $JOBHUNT_BIN — 'python -m jobhunt' resolves against the
+current directory and will use the wrong copy if you run it from a checkout.
 ────────────────────────────────────────────────────────────────
 EOF

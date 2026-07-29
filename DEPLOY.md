@@ -174,7 +174,7 @@ sudo install -o jobhunt -g jobhunt -m 644 /tmp/jobs.db /opt/jobhunt/data/jobs.db
 ## 5. Verify before enabling anything
 
 ```bash
-sudo -u jobhunt /opt/jobhunt/.venv/bin/python -m jobhunt doctor
+sudo -u jobhunt /opt/jobhunt/.venv/bin/jobhunt doctor
 ```
 
 You want **All checks passed** — environment, paths, Telegram token, Google
@@ -214,8 +214,8 @@ and set the timezone, then `sudo systemctl restart jobhunt.timer`.
 
 ```bash
 # Health
-sudo -u jobhunt /opt/jobhunt/.venv/bin/python -m jobhunt doctor
-sudo -u jobhunt /opt/jobhunt/.venv/bin/python -m jobhunt stats
+sudo -u jobhunt /opt/jobhunt/.venv/bin/jobhunt doctor
+sudo -u jobhunt /opt/jobhunt/.venv/bin/jobhunt stats
 
 # Logs
 sudo journalctl -u jobhunt -f                    # follow
@@ -289,6 +289,6 @@ currently-listed job as new.
 Whatever the symptom, start here:
 
 ```bash
-sudo -u jobhunt /opt/jobhunt/.venv/bin/python -m jobhunt doctor
+sudo -u jobhunt /opt/jobhunt/.venv/bin/jobhunt doctor
 sudo journalctl -u jobhunt -n 100 --no-pager
 ```
