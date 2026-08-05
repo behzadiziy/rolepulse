@@ -3,6 +3,10 @@
 credentials/
 *service-account*.json
 
+# Personal. The CVs are read by the LLM layer but have no business
+# sitting in a shared repo.
+cv/
+
 # Generated data
 data/
 output/
