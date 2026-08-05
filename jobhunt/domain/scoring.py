@@ -47,8 +47,14 @@ def score(job: Job) -> tuple[str | None, int, list[str]]:
     best_track, best_score, best_hits = None, -999, []
     for name, config in TRACKS.items():
         core = config.get("core", [])
-        if core and not any(term in haystack for term in core):
-            continue  # peripheral words alone cannot put a job in this track
+        if core:
+            # Tracks flagged core_in_title require the core term in the title.
+            # Matching those against the body admitted anything whose
+            # description mentioned AI or Kubernetes in passing, which is
+            # nearly every tech posting.
+            target = title if config.get("core_in_title") else haystack
+            if not any(term in target for term in core):
+                continue  # peripheral words alone cannot put a job in this track
 
         raw, hits = 0, []
         for keyword, weight in config["keywords"].items():

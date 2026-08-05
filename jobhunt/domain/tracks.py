@@ -13,6 +13,10 @@ Each track defines:
 TRACKS: dict[str, dict] = {
     "Magento 2": {
         "priority": 3.0,
+        # Body matching stays on: Magento roles are rare enough that recall
+        # matters more than precision, and a Magento mention in a description
+        # is a genuine signal rather than boilerplate.
+        "core_in_title": False,
         # Without the core gate, "product catalog" or "shopify plus" alone
         # leaked unrelated e-commerce roles into the top-priority track.
         "core": [
@@ -28,6 +32,9 @@ TRACKS: dict[str, dict] = {
     },
     "PHP / Laravel": {
         "priority": 2.0,
+        # Body matching stays on for the same reason as Magento — these roles
+        # are scarce and a missed match costs more than a loose one.
+        "core_in_title": False,
         "core": ["php", "laravel", "symfony"],
         "keywords": {
             "php": 5, "laravel": 6, "symfony": 6, "php 8": 4,
@@ -38,10 +45,16 @@ TRACKS: dict[str, dict] = {
     },
     "AI Automation": {
         "priority": 1.7,
+        # Body text is useless here: every tech company name-drops AI in its
+        # boilerplate, which put 72% noise in this track. The core terms must
+        # appear in the TITLE. Trailing/leading spaces in "ai " and " ml " are
+        # load-bearing — without them they match inside "said" and "html".
+        "core_in_title": True,
         "core": [
-            "ai automation", "ai engineer", "llm", "rag", "langchain",
-            "n8n", "agentic", "workflow automation", "ai integration",
-            "prompt engineering", "vector database",
+            "ai ", "ai/", "ai,", "ai-", "(ai", "a.i.",
+            "llm", "rag", "langchain", "n8n", "agentic", "automation",
+            "machine learning", " ml ", "ml/", "artificial intelligence",
+            "genai", "nlp", "prompt engineer", "vector database",
         ],
         "keywords": {
             "ai automation": 7, "ai engineer": 5, "llm": 5, "rag": 4,
@@ -53,9 +66,14 @@ TRACKS: dict[str, dict] = {
     },
     "DevOps": {
         "priority": 1.5,
+        # Same problem as AI Automation — 58% of this track was noise picked up
+        # from stack lists in job descriptions.
+        "core_in_title": True,
         "core": [
-            "devops", "kubernetes", "terraform", "sre", "site reliability",
-            "infrastructure as code", "ci/cd", "ansible",
+            "devops", "dev ops", "kubernetes", "k8s", "terraform", "sre",
+            "site reliability", "platform engineer", "infrastructure",
+            "cloud engineer", "cloud architect", "ci/cd", "ansible",
+            "systems engineer", "it operations",
         ],
         "keywords": {
             "devops": 6, "kubernetes": 5, "docker": 4, "terraform": 5,
@@ -114,16 +132,30 @@ EXCLUDE = [
     "minijob", "duales studium", "trainee-programm", "schülerpraktikum",
 ]
 
-# Non-engineering titles. Disqualifying outright: penalising after the track
-# multiplier was too weak, an "Office Assistant" at an e-commerce agency still
-# scored 39 on the x3.0 Magento track.
+# Non-engineering titles. Disqualifying outright rather than penalised:
+# a penalty applied after the track priority multiplier is too weak to matter.
+# An "Office Assistant" at an e-commerce agency still scored 39 on the x3.0
+# Magento track before this was made a hard reject.
 NEGATIVE_TITLE = [
     "assistant", "coordinator", "recruiter", "sales", "account manager",
     "customer support", "customer success", "marketing", "content writer",
     "copywriter", "video editor", "graphic designer", "seo specialist",
     "virtual assistant", "bookkeeper", "accountant", "data entry",
     "scrum master", "project manager", "business analyst",
+    # People / comms / legal roles that kept surfacing on the AI track because
+    # their descriptions mention AI tooling.
+    "social media", "content manager", "community manager",
+    "hr ", "human resources", "people ops", "talent", "employee relations",
+    "office manager", "executive assistant", "coach", "recruiting",
+    "paralegal", "legal counsel", "specialist, employee", "director, analyst",
+    "market expert", "vendor market",
 ]
+
+# Boards that stamp postings with their own crawl time rather than the
+# employer's publication date. Arbeitnow reports ~99% of jobs as posted today,
+# Himalayas 100%, HN 93% — so a "0 days old" job from these is unverifiable,
+# not fresh. Used to mark date accuracy rather than to drop anything.
+UNRELIABLE_DATE_SOURCES = frozenset({"Arbeitnow", "Himalayas", "HN WhoIsHiring"})
 
 # Every keyword across every track — used as the cheap first-pass relevance gate.
 ALL_KEYWORDS: set[str] = set()

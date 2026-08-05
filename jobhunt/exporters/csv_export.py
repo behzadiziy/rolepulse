@@ -3,6 +3,7 @@
 import csv
 from pathlib import Path
 
+from ..domain.quality import date_accuracy, posted_date
 from ..domain.scoring import effective_score
 from ..domain.tracks import TRACK_ORDER
 from ..models import Job
@@ -10,7 +11,10 @@ from ..models import Job
 COLUMNS = ["track", "rank", "raw_score", "age", "title", "company",
            "location", "source", "posted", "url"]
 
-WORKLIST_COLUMNS = ["Priority", "Track", "Rank", "Age", "Role", "Company", "Source",
+# Kept in step with the Google Sheet's COLUMNS so the CSV and the sheet
+# describe a job the same way.
+WORKLIST_COLUMNS = ["Posted date", "Date accuracy", "Priority", "Track", "Rank",
+                    "Age at add", "Role", "Company", "Source",
                     "Link", "STATUS", "Date applied", "Applied via",
                     "Follow-up sent", "Notes"]
 
@@ -55,6 +59,7 @@ def write_worklist(jobs: list[Job], path: Path) -> Path:
                 rank = round(effective_score(job))
                 urgent = "APPLY TODAY" if (track == "Magento 2" or rank >= URGENT_THRESHOLD) else ""
                 writer.writerow([
+                    posted_date(job), date_accuracy(job),
                     urgent or str(counter), track, rank, job.age_label,
                     job.title, job.company, job.source, job.url,
                     "Not started", "", "", "", "",

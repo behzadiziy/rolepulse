@@ -18,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ..common.dates import now_utc
+from ..domain.quality import date_accuracy, posted_date
 from ..domain.scoring import effective_score
 from ..models import Job
 
@@ -25,13 +26,21 @@ SHEETS_API = "https://sheets.googleapis.com/v4/spreadsheets"
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
 REQUEST_TIMEOUT = 60
 
-# Mirrors worklist.csv, plus a date stamp and a traceable fingerprint.
+# Mirrors worklist.csv, plus date provenance and a traceable fingerprint.
 # The blank columns are the ones you fill in by hand.
+#
+# "Age at add" is deliberately named for when it was measured — it is a
+# snapshot, not a live value, and a row saved last week still says what it
+# said then. "Posted date" is the absolute date that does not rot.
 COLUMNS = [
-    "Date added", "Priority", "Track", "Rank", "Age", "Role", "Company",
-    "Source", "Link", "STATUS", "Date applied", "Applied via",
-    "Follow-up sent", "Notes", "Fingerprint",
+    "Date added", "Posted date", "Date accuracy", "Priority", "Track", "Rank",
+    "Age at add", "Role", "Company", "Source", "Link", "STATUS",
+    "Date applied", "Applied via", "Follow-up sent", "Notes", "Fingerprint",
 ]
+
+# Columns whose name changed. Used when migrating a sheet written by an
+# older version so existing values land in the right place.
+RENAMED_COLUMNS = {"Age": "Age at add"}
 
 URGENT_RANK = 85
 DEFAULT_STATUS = "Not started"
@@ -51,6 +60,7 @@ class SheetStatus:
     skipped_reason: str = ""
     created_tab: bool = False
     wrote_header: bool = False
+    migrated_rows: int = 0
 
     @property
     def updated(self) -> bool:
@@ -61,9 +71,14 @@ class SheetStatus:
             return f"not configured ({self.skipped_reason})" if self.skipped_reason else "disabled"
         if not self.ok:
             return f"FAILED — {self.error}"
-        if self.appended == 0:
+        parts = []
+        if self.migrated_rows:
+            parts.append(f"migrated {self.migrated_rows} rows to the new columns")
+        if self.appended:
+            parts.append(f"{self.appended} row{'s' if self.appended != 1 else ''} appended")
+        if not parts:
             return "unchanged (nothing new to add)"
-        return f"updated — {self.appended} row{'s' if self.appended != 1 else ''} appended"
+        return "updated — " + ", ".join(parts)
 
 
 @dataclass
@@ -128,9 +143,7 @@ class GoogleSheetsSync:
                 status.created_tab = True
             status.sheet_name = self._tab
 
-            if self._header_missing():
-                self._write_header()
-                status.wrote_header = True
+            self._ensure_schema(status)
 
             if jobs:
                 status.appended = self._append(jobs)
@@ -209,16 +222,43 @@ class GoogleSheetsSync:
             }}}]},
         )
 
-    def _header_missing(self) -> bool:
-        payload = self._request("GET", f"/values/{self._range('A1:O1')}")
-        return not payload.get("values")
+    def _ensure_schema(self, status: SheetStatus) -> None:
+        """Make the tab's header match COLUMNS, migrating existing rows.
 
-    def _write_header(self) -> None:
+        Appending assumes the header it was written for. A sheet created by an
+        older version has a different, narrower header, so appending straight
+        onto it would silently shift every value into the wrong column. Rows
+        are therefore remapped by column NAME, which preserves hand-edited
+        STATUS/Notes values and tolerates both added and renamed columns.
+        """
+        existing = self._read_all()
+
+        if not existing:
+            self._write_values([COLUMNS])
+            status.wrote_header = True
+            return
+
+        header = existing[0]
+        if header == COLUMNS:
+            return
+
+        remapped = _remap_rows(header, existing[1:])
+        # Written in one update rather than clear-then-write: a failure
+        # mid-way would otherwise leave the sheet empty.
+        self._write_values([COLUMNS] + remapped)
+        status.wrote_header = True
+        status.migrated_rows = len(remapped)
+
+    def _read_all(self) -> list[list[str]]:
+        payload = self._request("GET", f"/values/{self._range('A1:ZZ')}")
+        return payload.get("values", [])
+
+    def _write_values(self, values: list[list]) -> None:
         self._request(
             "PUT",
             f"/values/{self._range('A1')}",
-            params={"valueInputOption": "RAW"},
-            json={"values": [COLUMNS]},
+            params={"valueInputOption": "USER_ENTERED"},
+            json={"values": values},
         )
 
     def _append(self, jobs: list[Job]) -> int:
@@ -249,6 +289,8 @@ class GoogleSheetsSync:
         urgent = "APPLY TODAY" if (job.track == "Magento 2" or rank >= URGENT_RANK) else ""
         return [
             now_utc().strftime("%Y-%m-%d"),
+            posted_date(job),
+            date_accuracy(job),
             urgent,
             job.track or "",
             rank,
@@ -261,6 +303,26 @@ class GoogleSheetsSync:
             "", "", "", "",          # filled in by hand
             job.fingerprint,
         ]
+
+
+def _remap_rows(old_header: list[str], rows: list[list[str]]) -> list[list[str]]:
+    """Re-lay existing rows under the current COLUMNS, matching by name.
+
+    Columns absent from the old sheet come through empty; columns dropped from
+    COLUMNS are discarded. Renames are resolved via RENAMED_COLUMNS so a value
+    written under the old name lands under the new one.
+    """
+    canonical = [RENAMED_COLUMNS.get(name, name) for name in old_header]
+    position = {name: index for index, name in enumerate(canonical)}
+
+    remapped = []
+    for row in rows:
+        padded = list(row) + [""] * (len(old_header) - len(row))
+        remapped.append([
+            padded[position[column]] if column in position else ""
+            for column in COLUMNS
+        ])
+    return remapped
 
 
 def _match_tab(wanted: str, tabs: set[str]) -> str | None:
