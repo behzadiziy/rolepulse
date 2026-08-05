@@ -1,0 +1,123 @@
+# Third-party job-data providers.
+#
+# Every one of these is OFF by default. The crawler is complete without them:
+# they are the most failure-prone part of it and the least essential, and a
+# run in which all five fail still finishes on the free scrapers.
+#
+# API KEYS DO NOT GO IN THIS FILE. Each provider names an environment
+# variable in `api_key_env` and the value is read from there — this file gets
+# committed, pasted into tickets and copied between machines.
+#
+# Per provider:
+#   enabled              off unless you say otherwise
+#   api_key_env          the environment variable holding the key
+#   monthly_budget       the vendor's allowance, in credits, per calendar month
+#   max_credits_per_run  what ONE crawl may take out of that. This is the
+#                        setting that matters: a daily run against a 200/month
+#                        free tier spends the month on the 1st without it.
+#   priority             lower runs first
+#   paid                 false exempts it from --free-only
+#   options              passed to the provider; see each block
+#
+# Check what would run:  python3 -m jobhunt providers
+
+providers:
+
+  # ── TheirStack — the important one ─────────────────────────────────────────
+  # Free tier: 200 credits/month, 1 credit per job returned.
+  # Its technology filter is the reason it is first: asking for postings that
+  # actually mention Magento beats any amount of keyword crawling.
+  theirstack:
+    enabled: false
+    api_key_env: THEIRSTACK_API_KEY
+    monthly_budget: 200
+    # 200/month over ~30 days. Raise it for a one-off backfill, then put it
+    # back — this is the whole free tier if you leave it high.
+    max_credits_per_run: 6
+    priority: 1
+    paid: true
+    options:
+      # TheirStack technology slugs. "magento" is the one you want.
+      technology: [magento]
+      posted_within_days: 7
+      countries: [US]
+      # Never more than max_credits_per_run, whatever this says.
+      limit: 6
+      # title_contains: [developer, engineer]
+      # remote: true
+
+  # ── the rest ───────────────────────────────────────────────────────────────
+  # These four run on a config-driven mapper rather than hand-written code:
+  # their response shapes are NOT verified in this codebase. Confirm the
+  # endpoint and the field names against the vendor's own docs and correct
+  # them here — that is a YAML edit, not a code change. Until you have, treat
+  # a `results_path not found` in the report as "the mapping below is wrong",
+  # not as an outage.
+  #
+  #   base_url       overrides the built-in default
+  #   options.auth   bearer | header | query | rapidapi
+  #   results_path   where the list of jobs sits, e.g. "data" or "" for a bare list
+  #   field_map      our field -> theirs; a dotted path or a list of candidates
+
+  techmap:
+    enabled: false
+    api_key_env: TECHMAP_API_KEY
+    monthly_budget: 1000
+    max_credits_per_run: 30
+    priority: 2
+    paid: true
+    base_url: https://api.jobdatafeeds.com/api/v1/jobs
+    options:
+      auth: header
+      auth_name: X-API-Key
+      results_path: data
+    field_map:
+      title: [name, title, job_title]
+      company: [company, orgCompanyName]
+      url: [url, jsonLD.url]
+      location: [location, city]
+      description: [text, description]
+      posted: [dateCreated, datePosted]
+
+  jobspipe:
+    enabled: false
+    api_key_env: JOBSPIPE_API_KEY
+    monthly_budget: 500
+    max_credits_per_run: 25
+    priority: 3
+    paid: true
+    base_url: https://api.jobspipe.com/v1/jobs
+    options:
+      auth: bearer
+      results_path: results
+
+  loopcv:
+    enabled: false
+    api_key_env: LOOPCV_API_KEY
+    monthly_budget: 300
+    max_credits_per_run: 20
+    priority: 4
+    paid: true
+    base_url: https://api.loopcv.pro/v1/jobs
+    options:
+      auth: header
+      auth_name: X-API-KEY
+      results_path: jobs
+      # LinkedIn, Indeed and Glassdoor in one call.
+      # sites: [linkedin, indeed, glassdoor]
+
+  fantasticjobs:
+    enabled: false
+    api_key_env: FANTASTICJOBS_API_KEY
+    # Usage-based: there is no free allowance to protect, so the per-run cap
+    # is doing all the work here.
+    monthly_budget: 0
+    max_credits_per_run: 20
+    priority: 5
+    paid: true
+    base_url: https://active-jobs-db.p.rapidapi.com/active-ats-7d
+    options:
+      auth: rapidapi
+      rapidapi_host: active-jobs-db.p.rapidapi.com
+      results_path: ""
+      title_filter: developer

@@ -17,9 +17,14 @@ from .domain.scoring import dedupe, effective_score, enrich, sort_jobs
 from .domain.tracks import TRACK_ORDER
 from .exporters import export_all
 from .exporters.google_sheets import GoogleSheetsSync, SheetStatus
+from .llm import LlmEnricher, LlmRunStatus
+from .llm.cv import load_cv
 from .models import Job
 from .notifiers.telegram import NotificationReport, TelegramNotifier
-from .sources import Source, build_client, build_sources
+from .providers import REGISTRY as PROVIDER_REGISTRY, load_providers, run_providers
+from .providers.runner import ProviderRunReport
+from .sources import PROVIDERS, Source, build_client, build_sources, skipped_sources
+from .sources.discovery import discover
 from .status import RunStatus
 from .storage.repository import JobRepository
 
@@ -52,6 +57,11 @@ class RunResult:
     notification: NotificationReport | None = None
     status: RunStatus | None = None
     duration_seconds: float = 0.0
+    skipped: list = field(default_factory=list)
+    discovery: dict = field(default_factory=dict)
+    retired_boards: list = field(default_factory=list)
+    llm: LlmRunStatus | None = None
+    providers: ProviderRunReport | None = None
 
 
 def fetch_all(sources: list[Source], max_workers: int) -> tuple[list[Job], list[SourceStat]]:
@@ -77,13 +87,20 @@ def fetch_all(sources: list[Source], max_workers: int) -> tuple[list[Job], list[
     return jobs, stats
 
 
-def match(jobs: list[Job], settings: Settings, track: str | None = None) -> list[Job]:
-    """Filter to relevant postings, score them, keep the ones that qualify."""
+def match(jobs: list[Job], settings: Settings, track: str | None = None,
+          recall: bool = False) -> list[Job]:
+    """Filter to relevant postings, score them, keep the ones that qualify.
+
+    This is stage one. `recall=True` widens it for the LLM stage that follows:
+    more candidates get through, and the model — not a keyword-in-title rule —
+    decides which of them are real. Without a model configured it stays
+    exactly as strict as it has always been.
+    """
     matched: list[Job] = []
     for job in jobs:
         if not filters.passes(job, settings.region, settings.required_locations):
             continue
-        enrich(job)
+        enrich(job, recall=recall)
         if job.track is None or job.score < max(settings.min_score, 1):
             continue
         if track and job.track != track:
@@ -105,6 +122,52 @@ def cap_per_track(jobs: list[Job], limit: int) -> list[Job]:
     return capped
 
 
+def _provider_slugs() -> dict:
+    """Display name -> registry slug, e.g. {"Greenhouse": "greenhouse"}.
+
+    Source names are built from the provider's display name; the database
+    keys boards by the slug. This is the one place that bridges the two.
+    """
+    return {source_class.provider: slug for slug, source_class in PROVIDERS.items()}
+
+
+def _ats_match_counts(matched: list[Job]) -> dict:
+    """How many scored matches each ATS board produced this run."""
+    slugs = _provider_slugs()
+    counts: dict = {}
+    for job in matched:
+        provider, sep, token = job.source.partition("/")
+        slug = slugs.get(provider)
+        if not sep or slug is None:
+            continue
+        counts[(slug, token)] = counts.get((slug, token), 0) + 1
+    return counts
+
+
+def _record_discoveries(repo: JobRepository, report: dict) -> None:
+    confirmed = report.get("confirmed") or []
+    if not confirmed:
+        return
+    boards = [(provider, token) for provider, token, _ in confirmed]
+    report["added"] = repo.add_ats_boards(boards, found_via="harvest")
+    for provider, token, count in confirmed:
+        log.info("  [new]  ATS board %-24s %4d jobs", f"{provider}/{token}", count)
+
+
+def _run_providers(settings: Settings, client, repo) -> ProviderRunReport:
+    """Never raises: providers are optional and this is the last line of it."""
+    try:
+        configs, note = load_providers(settings.providers_file)
+        return run_providers(
+            configs, PROVIDER_REGISTRY, client, repo,
+            only=settings.only_providers, free_only=settings.free_only, note=note,
+        )
+    except Exception as exc:  # noqa: BLE001 - a broken provider layer is not a broken run
+        log.warning("Provider layer skipped entirely: %s: %s",
+                    type(exc).__name__, exc)
+        return ProviderRunReport(note=f"{type(exc).__name__}: {str(exc)[:120]}")
+
+
 def run(
     settings: Settings,
     *,
@@ -123,12 +186,40 @@ def run(
         result = RunResult(run_id=run_id)
 
         try:
+            # Retire before building, so a board that has earned nothing in a
+            # month is not polled one last time on its way out.
+            result.retired_boards = repo.retire_stale_ats_boards(
+                settings.ats_retire_after_days
+            )
+            for provider, token in result.retired_boards:
+                log.info("Retired ATS board %s/%s — no scored matches.", provider, token)
+
+            result.skipped = skipped_sources(settings)
+            for slug, reason in result.skipped:
+                log.info("  [skip] %-30s %s", slug, reason)
+
             client = build_client(settings)
-            sources = build_sources(settings, client)
+            sources = build_sources(settings, client, repo.active_ats_boards())
             log.info("Fetching %d sources...", len(sources))
 
             try:
                 raw, result.source_stats = fetch_all(sources, settings.max_workers)
+
+                # Third-party providers run after the free scrapers and are
+                # wrapped so completely that the worst they can do is add
+                # nothing. A run in which all of them fail is still this run.
+                result.providers = _run_providers(settings, client, repo)
+                if result.providers.jobs:
+                    log.info("Providers contributed %d postings.",
+                             len(result.providers.jobs))
+                    raw.extend(result.providers.jobs)
+                # Runs while the client is still open, and cannot fail the
+                # crawl: `discover` catches its own errors and reports them.
+                if settings.ats_discovery:
+                    result.discovery = discover(
+                        client, PROVIDERS, raw, repo.known_ats_boards()
+                    )
+                    _record_discoveries(repo, result.discovery)
             finally:
                 client.close()
 
@@ -136,7 +227,10 @@ def run(
             repo.record_source_stats(run_id, [s.as_row() for s in result.source_stats])
             log.info("Pulled %d postings total.", result.raw_count)
 
-            matched = match(raw, settings, track)
+            matched = match(raw, settings, track, recall=settings.llm.configured)
+            # Credited before the duplicate gate: a board whose postings we
+            # already know still did its job by surfacing them.
+            repo.record_ats_matches(_ats_match_counts(matched))
             matched, collapsed = dedupe(matched)
             if collapsed:
                 log.info("Collapsed %d duplicate postings within this run.", collapsed)
@@ -151,6 +245,25 @@ def run(
             repo.record(matched, run_id)
 
             reportable = matched if include_seen else fresh
+
+            # Stage two, on stage-one survivors only, and only on the ones
+            # that will actually be reported — sorting and the per-track cap
+            # come after so they act on the model's verdict rather than the
+            # keyword guess it just corrected.
+            # Read once per run, not once per batch: the CV does not change
+            # mid-crawl and its hash keys every fit cache row.
+            cv = load_cv(settings.llm.cv_path)
+            if settings.llm.configured:
+                log.info("CV: %s", cv.describe())
+
+            llm_client = build_client(settings)
+            try:
+                result.llm = LlmEnricher(settings.llm, repo, llm_client).enrich(
+                    reportable, cv=cv)
+            finally:
+                llm_client.close()
+            log.info("LLM: %s", result.llm.describe())
+
             reportable = sort_jobs(reportable, settings.sort_mode)
             result.reported = cap_per_track(reportable, settings.per_track)
 
@@ -222,6 +335,48 @@ def format_console(result: RunResult, settings: Settings, per_track_preview: int
             )
             lines.append(f"                {job.url}")
         lines.append("")
+
+    lines.append("── Sources " + "─" * 50)
+    for stat in result.source_stats:
+        mark = "ok" if stat.ok else "FAIL"
+        detail = f"{stat.count:>5} jobs" if stat.ok else stat.error
+        lines.append(f"  [{mark:>4}] {stat.source:<30} {detail}")
+    for slug, reason in result.skipped:
+        lines.append(f"  [skip] {slug:<30} {reason}")
+    lines.append("")
+
+    if result.discovery:
+        found = result.discovery
+        confirmed = found.get("confirmed") or []
+        lines.append(
+            f"ATS discovery: {found.get('seen', 0)} board links seen, "
+            f"{found.get('candidates', 0)} new to us, "
+            f"{len(confirmed)} confirmed, {found.get('rejected', 0)} rejected"
+            + (f", {found['deferred']} deferred to the next run"
+               if found.get("deferred") else "")
+        )
+        for provider, token, count in confirmed:
+            lines.append(f"  + {provider}/{token} ({count} jobs)")
+    if result.retired_boards:
+        lines.append(
+            f"Retired {len(result.retired_boards)} ATS board(s) with no scored matches: "
+            + ", ".join(f"{p}/{t}" for p, t in result.retired_boards)
+        )
+
+    if result.providers is not None:
+        lines.append(result.providers.format())
+        lines.append("")
+
+    if result.llm:
+        lines.append(f"LLM: {result.llm.describe()}")
+        disagreements = [
+            job for job in result.reported
+            if job.llm_track and job.llm_track != (job.keyword_track or "None")
+        ]
+        if disagreements:
+            lines.append(f"     {len(disagreements)} of {len(result.reported)} "
+                         f"reported jobs classified differently to the keywords "
+                         f"(jobhunt llm --compare)")
 
     if result.artifacts:
         paths = ", ".join(str(p) for p in result.artifacts.values())

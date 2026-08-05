@@ -6,5 +6,10 @@ requests>=2.31
 # token, which is what lets the 10:00 timer run unattended.
 google-auth>=2.30
 
+# providers.yaml. Only needed if you enable a third-party provider; the
+# crawler runs without it and simply reports providers as unconfigured.
+# Packaged as python3-pyyaml in every RHEL/Rocky/Alma base repo.
+pyyaml>=6.0
+
 # Development
 # pytest>=8.0

@@ -12,6 +12,7 @@ The google-auth import is deferred so the rest of the app still runs when the
 dependency or the credentials are absent.
 """
 
+import csv
 import json
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -26,21 +27,42 @@ SHEETS_API = "https://sheets.googleapis.com/v4/spreadsheets"
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
 REQUEST_TIMEOUT = 60
 
-# Mirrors worklist.csv, plus date provenance and a traceable fingerprint.
-# The blank columns are the ones you fill in by hand.
+# The order is the reading order: when a row was seen and how much to trust
+# that, then how much it is worth, then what the job actually is, then where
+# it came from, then your own tracking of it.
 #
 # "Age at add" is deliberately named for when it was measured — it is a
 # snapshot, not a live value, and a row saved last week still says what it
 # said then. "Posted date" is the absolute date that does not rot.
 COLUMNS = [
-    "Date added", "Posted date", "Date accuracy", "Priority", "Track", "Rank",
-    "Age at add", "Role", "Company", "Source", "Link", "STATUS",
+    "Date added", "Posted date", "Date accuracy", "Age at add", "Priority",
+    "Track", "Rank", "Fit score", "Fit verdict", "CV gaps", "Role", "Company",
+    "Real location", "Remote policy", "Salary", "Seniority",
+    "Visa / sponsorship", "Source", "Provider", "Link", "STATUS",
     "Date applied", "Applied via", "Follow-up sent", "Notes", "Fingerprint",
 ]
+
+# Written by the optional LLM layer's CV-fit task, and blank without a CV.
+# Named here rather than inferred so a column that comes out empty is a
+# decision, not a mapping someone forgot.
+FIT_COLUMNS = ["Fit score", "Fit verdict", "CV gaps"]
+
+# Nothing is reserved for a future stage any more; every column has an owner.
+PENDING_COLUMNS: list = []
+
+# Written by the optional LLM stage, and blank without it.
+EXTRACTED_COLUMNS = [
+    "Real location", "Remote policy", "Salary", "Seniority", "Visa / sponsorship",
+]
+
+# Yours. Written empty on a new row and never touched again.
+MANUAL_COLUMNS = ["Date applied", "Applied via", "Follow-up sent", "Notes"]
 
 # Columns whose name changed. Used when migrating a sheet written by an
 # older version so existing values land in the right place.
 RENAMED_COLUMNS = {"Age": "Age at add"}
+
+BACKUP_PREFIX = "sheet_backup_premigration"
 
 URGENT_RANK = 85
 DEFAULT_STATUS = "Not started"
@@ -61,6 +83,7 @@ class SheetStatus:
     created_tab: bool = False
     wrote_header: bool = False
     migrated_rows: int = 0
+    backup_path: Path | None = None
 
     @property
     def updated(self) -> bool:
@@ -72,6 +95,8 @@ class SheetStatus:
         if not self.ok:
             return f"FAILED — {self.error}"
         parts = []
+        if self.backup_path:
+            parts.append(f"backed up to {self.backup_path.name}")
         if self.migrated_rows:
             parts.append(f"migrated {self.migrated_rows} rows to the new columns")
         if self.appended:
@@ -87,6 +112,9 @@ class SheetsSettings:
     spreadsheet_id: str = ""
     sheet_name: str = "Jobs"
     enabled: bool = field(default=False)
+    # Where the pre-migration snapshot goes. Set from Settings.output_dir;
+    # a migration will not run without it.
+    backup_dir: Path | None = None
 
     @property
     def configured(self) -> bool:
@@ -242,12 +270,33 @@ class GoogleSheetsSync:
         if header == COLUMNS:
             return
 
+        # Every row in the tab is about to be rewritten, and the hand-typed
+        # columns exist nowhere else — not in the database, not in the CSVs.
+        # So the sheet is copied to disk first, and if that copy cannot be
+        # made, nothing is rewritten.
+        status.backup_path = self._backup(existing)
+
         remapped = _remap_rows(header, existing[1:])
         # Written in one update rather than clear-then-write: a failure
         # mid-way would otherwise leave the sheet empty.
         self._write_values([COLUMNS] + remapped)
         status.wrote_header = True
         status.migrated_rows = len(remapped)
+
+    def _backup(self, rows: list[list[str]]) -> Path:
+        """Snapshot the tab verbatim to a timestamped CSV, unmigrated."""
+        if self.settings.backup_dir is None:
+            raise SheetsError(
+                "no backup directory configured — refusing to migrate the sheet"
+            )
+        directory = Path(self.settings.backup_dir)
+        directory.mkdir(parents=True, exist_ok=True)
+        # Timestamped rather than overwritten: a second migration must not
+        # destroy the record of the first.
+        path = directory / f"{BACKUP_PREFIX}_{now_utc().strftime('%Y%m%d_%H%M%S')}.csv"
+        with path.open("w", newline="", encoding="utf-8") as handle:
+            csv.writer(handle).writerows(rows)
+        return path
 
     def _read_all(self) -> list[list[str]]:
         payload = self._request("GET", f"/values/{self._range('A1:ZZ')}")
@@ -287,22 +336,38 @@ class GoogleSheetsSync:
     def _row(job: Job) -> list:
         rank = round(effective_score(job))
         urgent = "APPLY TODAY" if (job.track == "Magento 2" or rank >= URGENT_RANK) else ""
-        return [
-            now_utc().strftime("%Y-%m-%d"),
-            posted_date(job),
-            date_accuracy(job),
-            urgent,
-            job.track or "",
-            rank,
-            job.age_label,
-            job.title,
-            job.company,
-            job.source,
-            job.url,
-            DEFAULT_STATUS,
-            "", "", "", "",          # filled in by hand
-            job.fingerprint,
-        ]
+        # Keyed by name and projected through COLUMNS rather than written out
+        # positionally. Half the row is now placeholders, and a positional
+        # list is one miscounted "" away from putting every value that
+        # follows it in the wrong column.
+        values = {
+            "Date added": now_utc().strftime("%Y-%m-%d"),
+            "Posted date": posted_date(job),
+            "Date accuracy": date_accuracy(job),
+            "Age at add": job.age_label,
+            "Priority": urgent,
+            "Track": job.track or "",
+            "Rank": rank,
+            "Role": job.title,
+            "Company": job.company,
+            "Fit score": "" if job.fit_score is None else job.fit_score,
+            "Fit verdict": job.fit_verdict,
+            "CV gaps": "; ".join(job.cv_gaps),
+            # Blank without the LLM stage, which is the honest answer: these
+            # are things the boards do not tell us in a structured field.
+            "Real location": job.real_location,
+            "Remote policy": job.remote_policy,
+            "Salary": job.salary,
+            "Seniority": job.seniority,
+            "Visa / sponsorship": job.visa,
+            "Source": job.source,
+            "Provider": job.provider,
+            "Link": job.url,
+            "STATUS": DEFAULT_STATUS,
+            "Fingerprint": job.fingerprint,
+        }
+        # Anything not named above — the pending columns and the manual ones.
+        return [values.get(column, "") for column in COLUMNS]
 
 
 def _remap_rows(old_header: list[str], rows: list[list[str]]) -> list[list[str]]:

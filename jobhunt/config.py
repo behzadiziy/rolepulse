@@ -46,6 +46,22 @@ def _env_list(name: str) -> list[str]:
     return [part.strip() for part in raw.replace(";", ",").split(",") if part.strip()]
 
 
+def _env_flag(name: str, default: bool) -> bool:
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    return raw not in ("0", "false", "no", "off")
+
+
+# Every free API key the crawler knows how to use. Listed here so `doctor`
+# and `sources` can report on them without importing any source module.
+API_KEY_VARS = (
+    "ADZUNA_APP_ID", "ADZUNA_APP_KEY", "ADZUNA_COUNTRY",
+    "USAJOBS_EMAIL", "USAJOBS_API_KEY",
+    "FINDWORK_API_KEY",
+)
+
+
 @dataclass
 class TelegramSettings:
     bot_token: str = ""
@@ -57,6 +73,37 @@ class TelegramSettings:
     @property
     def configured(self) -> bool:
         return bool(self.bot_token and self.chat_ids)
+
+
+@dataclass
+class LlmSettings:
+    """The optional OpenRouter layer. Absent key = absent layer."""
+
+    api_key: str = ""
+    # Cheap, fast, 1M context, reliable JSON. Override with OPENROUTER_MODEL.
+    model: str = "google/gemini-2.5-flash-lite"
+    batch_size: int = 10
+    # Below this the model's verdict is noted but the keyword track is kept.
+    min_confidence: float = 0.5
+    daily_cap_usd: float = 1.00
+    timeout: int = 120
+    enabled: bool = True
+    # Fit scoring needs a CV. No CV = no fit scoring, and the rest of the
+    # layer carries on: it is one task of three, not a prerequisite.
+    cv_path: "Path | None" = None
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.enabled and self.api_key and self.model)
+
+    def why_not(self) -> str:
+        if not self.enabled:
+            return "disabled by JOBHUNT_LLM=0"
+        if not self.api_key:
+            return "OPENROUTER_API_KEY not set"
+        if not self.model:
+            return "OPENROUTER_MODEL is empty"
+        return ""
 
 
 @dataclass
@@ -74,6 +121,29 @@ class Settings:
     lever_companies: list[str] = field(default_factory=lambda: ["smart-working-solutions"])
     ashby_companies: list[str] = field(default_factory=list)
     workable_companies: list[str] = field(default_factory=list)
+    smartrecruiters_companies: list[str] = field(default_factory=list)
+    recruitee_companies: list[str] = field(default_factory=list)
+    personio_companies: list[str] = field(default_factory=list)
+
+    # Third-party providers. Off unless providers.yaml says otherwise.
+    providers_file: "Path | None" = None
+    only_providers: list = field(default_factory=list)
+    free_only: bool = False
+
+    # Boards the harvester found for itself, polled alongside the above.
+    ats_discovery: bool = True
+    # A discovered board that has produced no scored match in this many days
+    # stops being polled. The record is kept so it isn't found again tomorrow.
+    ats_retire_after_days: int = 30
+
+    # Per-source switches, by the slug in sources.BOARDS. An allowlist wins
+    # over the denylist when both are set.
+    enabled_sources: set = field(default_factory=set)
+    disabled_sources: set = field(default_factory=set)
+
+    # Free API keys, by env var name. Read here so no source touches os.environ
+    # and a missing key is a skip rather than a failure.
+    api_keys: dict = field(default_factory=dict)
 
     # Filtering / ranking
     region: str = "us"
@@ -90,6 +160,7 @@ class Settings:
 
     telegram: TelegramSettings = field(default_factory=TelegramSettings)
     sheets: "SheetsSettings" = field(default_factory=lambda: _sheets_settings())
+    llm: LlmSettings = field(default_factory=LlmSettings)
 
     @classmethod
     def load(cls) -> "Settings":
@@ -113,9 +184,20 @@ class Settings:
             ("JOBHUNT_LEVER", "lever_companies"),
             ("JOBHUNT_ASHBY", "ashby_companies"),
             ("JOBHUNT_WORKABLE", "workable_companies"),
+            ("JOBHUNT_SMARTRECRUITERS", "smartrecruiters_companies"),
+            ("JOBHUNT_RECRUITEE", "recruitee_companies"),
+            ("JOBHUNT_PERSONIO", "personio_companies"),
         ):
             if os.environ.get(key):
                 setattr(settings, attr, _env_list(key))
+
+        settings.enabled_sources = set(_env_list("JOBHUNT_SOURCES"))
+        settings.disabled_sources = set(_env_list("JOBHUNT_DISABLE_SOURCES"))
+        settings.ats_discovery = _env_flag("JOBHUNT_ATS_DISCOVERY", settings.ats_discovery)
+        settings.ats_retire_after_days = _env_int(
+            "JOBHUNT_ATS_RETIRE_DAYS", settings.ats_retire_after_days
+        )
+        settings.api_keys = {name: os.environ.get(name, "").strip() for name in API_KEY_VARS}
 
         settings.telegram = TelegramSettings(
             bot_token=os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(),
@@ -123,7 +205,13 @@ class Settings:
         )
         settings.telegram.enabled = settings.telegram.configured
 
-        settings.sheets = _sheets_settings()
+        settings.sheets = _sheets_settings(settings.output_dir)
+        settings.llm = _llm_settings()
+
+        raw = os.environ.get("JOBHUNT_PROVIDERS_FILE", "").strip()
+        candidate = Path(raw).expanduser() if raw else PROJECT_ROOT / "providers.yaml"
+        settings.providers_file = (candidate if candidate.is_absolute()
+                                   else PROJECT_ROOT / candidate)
         return settings
 
     def ensure_dirs(self) -> None:
@@ -131,7 +219,39 @@ class Settings:
             path.mkdir(parents=True, exist_ok=True)
 
 
-def _sheets_settings() -> "SheetsSettings":
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, "") or default)
+    except ValueError:
+        return default
+
+
+def _llm_settings() -> LlmSettings:
+    defaults = LlmSettings()
+    return LlmSettings(
+        api_key=os.environ.get("OPENROUTER_API_KEY", "").strip(),
+        model=os.environ.get("OPENROUTER_MODEL", "").strip() or defaults.model,
+        batch_size=_env_int("JOBHUNT_LLM_BATCH_SIZE", defaults.batch_size),
+        min_confidence=_env_float("JOBHUNT_LLM_MIN_CONFIDENCE", defaults.min_confidence),
+        daily_cap_usd=_env_float("JOBHUNT_LLM_DAILY_CAP_USD", defaults.daily_cap_usd),
+        timeout=_env_int("JOBHUNT_LLM_TIMEOUT", defaults.timeout),
+        enabled=_env_flag("JOBHUNT_LLM", defaults.enabled),
+        cv_path=_cv_path(),
+    )
+
+
+def _cv_path() -> "Path | None":
+    raw = os.environ.get("JOBHUNT_CV_PATH", "").strip()
+    if not raw:
+        # A cv.md sitting in the project root is the obvious default; not
+        # finding one is normal and simply leaves fit scoring off.
+        default = PROJECT_ROOT / "cv.md"
+        return default if default.exists() else None
+    candidate = Path(raw).expanduser()
+    return candidate if candidate.is_absolute() else PROJECT_ROOT / candidate
+
+
+def _sheets_settings(output_dir: Path = OUTPUT_DIR) -> "SheetsSettings":
     """Built here rather than in SheetsSettings so config stays the single
     place that reads the environment."""
     from .exporters.google_sheets import SheetsSettings
@@ -148,6 +268,7 @@ def _sheets_settings() -> "SheetsSettings":
         credentials_file=credentials,
         spreadsheet_id=os.environ.get("GOOGLE_SPREADSHEET_ID", "").strip(),
         sheet_name=os.environ.get("GOOGLE_SHEET_NAME", "Jobs").strip() or "Jobs",
+        backup_dir=output_dir,
     )
     settings.enabled = settings.configured
     return settings

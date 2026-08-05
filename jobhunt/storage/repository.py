@@ -7,7 +7,7 @@ on record, and only the former ever reach the exporters or Telegram.
 
 import json
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from ..common.dates import now_utc, parse_date
@@ -193,6 +193,206 @@ class JobRepository:
             ],
         )
         self.conn.commit()
+
+    # ── discovered ATS boards ────────────────────────────────────────────────
+
+    def known_ats_boards(self) -> set:
+        """Every (provider, token) on record, retired ones included.
+
+        Discovery subtracts this set from its candidates, so a retired board
+        is never re-proposed — which is the whole reason the row is kept.
+        """
+        return {
+            (row["provider"], row["token"])
+            for row in self.conn.execute("SELECT provider, token FROM ats_boards")
+        }
+
+    def active_ats_boards(self) -> list:
+        return [
+            (row["provider"], row["token"])
+            for row in self.conn.execute(
+                "SELECT provider, token FROM ats_boards WHERE status = 'active' "
+                "ORDER BY provider, token"
+            )
+        ]
+
+    def add_ats_boards(self, boards: list, found_via: str = "") -> int:
+        """Record confirmed boards. Returns how many were genuinely new."""
+        if not boards:
+            return 0
+        now = now_utc().isoformat()
+        before = self._ats_count()
+        self.conn.executemany(
+            """
+            INSERT INTO ats_boards (provider, token, first_seen, last_success, found_via)
+            VALUES (?,?,?,?,?)
+            ON CONFLICT(provider, token) DO UPDATE SET last_success = excluded.last_success
+            """,
+            [(provider, token, now, now, found_via) for provider, token in boards],
+        )
+        self.conn.commit()
+        return self._ats_count() - before
+
+    def record_ats_matches(self, counts: dict) -> None:
+        """Credit each board with the scored matches it produced this run.
+
+        This is the number retirement is judged on: a board that keeps
+        answering but never produces anything you would apply to is costing a
+        request a day for nothing.
+        """
+        if not counts:
+            return
+        now = now_utc().isoformat()
+        self.conn.executemany(
+            """
+            UPDATE ats_boards
+               SET matches_produced = matches_produced + ?, last_success = ?
+             WHERE provider = ? AND token = ?
+            """,
+            [(n, now, provider, token) for (provider, token), n in counts.items() if n],
+        )
+        self.conn.commit()
+
+    def retire_stale_ats_boards(self, after_days: int = 30) -> list:
+        """Stop polling boards that have earned nothing since they were found."""
+        cutoff = (now_utc() - timedelta(days=after_days)).isoformat()
+        stale = [
+            (row["provider"], row["token"])
+            for row in self.conn.execute(
+                "SELECT provider, token FROM ats_boards "
+                "WHERE status = 'active' AND matches_produced = 0 AND first_seen < ?",
+                (cutoff,),
+            )
+        ]
+        if stale:
+            now = now_utc().isoformat()
+            self.conn.executemany(
+                "UPDATE ats_boards SET status = 'retired', retired_at = ? "
+                "WHERE provider = ? AND token = ?",
+                [(now, provider, token) for provider, token in stale],
+            )
+            self.conn.commit()
+        return stale
+
+    def ats_board_rows(self) -> list:
+        return [dict(row) for row in self.conn.execute(
+            "SELECT * FROM ats_boards ORDER BY status, matches_produced DESC, provider, token"
+        )]
+
+    def _ats_count(self) -> int:
+        return self.conn.execute("SELECT COUNT(*) AS n FROM ats_boards").fetchone()["n"]
+
+    # ── LLM cache and spend ledger ───────────────────────────────────────────
+
+    def llm_cache_get(self, key: str) -> "dict | None":
+        row = self.conn.execute(
+            "SELECT result FROM llm_cache WHERE key = ?", (key,)
+        ).fetchone()
+        if row is None:
+            return None
+        try:
+            return json.loads(row["result"])
+        except (json.JSONDecodeError, TypeError):
+            # A corrupt row is worth one re-ask, not a crash.
+            return None
+
+    def llm_cache_put(self, key: str, fingerprint: str, model: str,
+                      prompt_version: int, task: str, result: dict) -> None:
+        self.conn.execute(
+            """
+            INSERT INTO llm_cache
+                (key, fingerprint, model, prompt_version, task, result, created_at)
+            VALUES (?,?,?,?,?,?,?)
+            ON CONFLICT(key) DO UPDATE SET result = excluded.result
+            """,
+            (key, fingerprint, model, prompt_version, task,
+             json.dumps(result), now_utc().isoformat()),
+        )
+        self.conn.commit()
+
+    def llm_cache_size(self, model: str = "", prompt_version: "int | None" = None) -> int:
+        sql = "SELECT COUNT(*) AS n FROM llm_cache WHERE 1=1"
+        params: list = []
+        if model:
+            sql += " AND model = ?"
+            params.append(model)
+        if prompt_version is not None:
+            sql += " AND prompt_version = ?"
+            params.append(prompt_version)
+        return self.conn.execute(sql, params).fetchone()["n"]
+
+    def record_llm_call(self, *, model: str, task: str, batch_size: int,
+                        prompt_tokens: int, completion_tokens: int, cost: float,
+                        ok: bool = True, error: "str | None" = None) -> None:
+        now = now_utc()
+        self.conn.execute(
+            """
+            INSERT INTO llm_calls (created_at, day, model, task, batch_size,
+                prompt_tokens, completion_tokens, cost_usd, ok, error)
+            VALUES (?,?,?,?,?,?,?,?,?,?)
+            """,
+            (now.isoformat(), now.date().isoformat(), model, task, batch_size,
+             prompt_tokens, completion_tokens, cost, int(ok), error),
+        )
+        self.conn.commit()
+
+    def llm_spend_today(self) -> float:
+        """Today's spend in USD, UTC. The cap is enforced against this."""
+        row = self.conn.execute(
+            "SELECT COALESCE(SUM(cost_usd), 0) AS spend FROM llm_calls WHERE day = ?",
+            (now_utc().date().isoformat(),),
+        ).fetchone()
+        return float(row["spend"])
+
+    def llm_spend_summary(self, days: int = 7) -> list:
+        return [dict(row) for row in self.conn.execute(
+            """
+            SELECT day, COUNT(*) AS requests, SUM(batch_size) AS jobs,
+                   SUM(prompt_tokens) AS prompt_tokens,
+                   SUM(completion_tokens) AS completion_tokens,
+                   SUM(cost_usd) AS cost,
+                   SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END) AS failures
+              FROM llm_calls GROUP BY day ORDER BY day DESC LIMIT ?
+            """,
+            (days,),
+        )]
+
+    # ── third-party provider budgets ─────────────────────────────────────────
+
+    @staticmethod
+    def _month() -> str:
+        return now_utc().strftime("%Y-%m")
+
+    def provider_credits_used(self, provider: str, month: str = "") -> int:
+        row = self.conn.execute(
+            "SELECT credits FROM provider_usage WHERE provider = ? AND month = ?",
+            (provider, month or self._month()),
+        ).fetchone()
+        return int(row["credits"]) if row else 0
+
+    def record_provider_usage(self, provider: str, credits: int = 0,
+                              requests: int = 1) -> None:
+        """Add to this month's tally. Called after every attempt, successful
+        or not — a refused request still consumed a request."""
+        self.conn.execute(
+            """
+            INSERT INTO provider_usage (provider, month, credits, requests, updated_at)
+            VALUES (?,?,?,?,?)
+            ON CONFLICT(provider, month) DO UPDATE SET
+                credits    = provider_usage.credits + excluded.credits,
+                requests   = provider_usage.requests + excluded.requests,
+                updated_at = excluded.updated_at
+            """,
+            (provider, self._month(), int(credits), int(requests),
+             now_utc().isoformat()),
+        )
+        self.conn.commit()
+
+    def provider_usage_rows(self, months: int = 3) -> list:
+        return [dict(row) for row in self.conn.execute(
+            "SELECT * FROM provider_usage ORDER BY month DESC, provider LIMIT ?",
+            (months * 12,),
+        )]
 
     # ── reads ────────────────────────────────────────────────────────────────
 

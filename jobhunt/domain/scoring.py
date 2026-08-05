@@ -36,8 +36,17 @@ def _universal_bonus(job: Job) -> tuple[int, list[str]]:
     return bonus, hits
 
 
-def score(job: Job) -> tuple[str | None, int, list[str]]:
-    """Return (track, score, matched keywords). Track is None when nothing fits."""
+def score(job: Job, recall: bool = False) -> tuple[str | None, int, list[str]]:
+    """Return (track, score, matched keywords). Track is None when nothing fits.
+
+    `recall=True` drops the core-in-title requirement. That gate is a blunt
+    instrument — it was the only cheap way to stop "Senior HR Lifecycle
+    Specialist" landing on the AI track, and it cost genuine roles whose title
+    happens not to name the technology. It is only safe to drop when something
+    downstream can judge the posting properly, so recall mode is for stage one
+    of the LLM pipeline and nothing else. With no model configured the strict
+    gate stays exactly where it was.
+    """
     if has_negative_title(job):
         return None, 0, []
 
@@ -52,7 +61,8 @@ def score(job: Job) -> tuple[str | None, int, list[str]]:
             # Matching those against the body admitted anything whose
             # description mentioned AI or Kubernetes in passing, which is
             # nearly every tech posting.
-            target = title if config.get("core_in_title") else haystack
+            strict = config.get("core_in_title") and not recall
+            target = title if strict else haystack
             if not any(term in target for term in core):
                 continue  # peripheral words alone cannot put a job in this track
 
@@ -81,8 +91,22 @@ def decay(age_days: int) -> float:
 
 
 def effective_score(job: Job) -> float:
-    """Match quality decayed by age. This is what results are ranked on."""
+    """Keyword match quality decayed by age. Feeds the Rank column."""
     return job.score * decay(job.age_days)
+
+
+def priority_score(job: Job) -> float:
+    """What results are ordered on: CV fit when it exists, keywords when not.
+
+    A fit score is a judgement about this candidate and this posting, which
+    is strictly better information than a keyword count — so it leads. Jobs
+    that were never fit-scored fall back to their decayed keyword score,
+    capped at 100 so the two land on one comparable 0-100 scale. Without the
+    LLM every job takes the fallback and the ordering is what it always was.
+    """
+    if job.fit_score is not None:
+        return float(job.fit_score)
+    return min(effective_score(job), 100.0)
 
 
 def fingerprint(job: Job) -> str:
@@ -98,9 +122,10 @@ def fingerprint(job: Job) -> str:
     return hashlib.sha1(basis.encode()).hexdigest()[:16]
 
 
-def enrich(job: Job) -> Job:
+def enrich(job: Job, recall: bool = False) -> Job:
     """Attach track, score, hits and fingerprint in place."""
-    job.track, job.score, job.hits = score(job)
+    job.track, job.score, job.hits = score(job, recall=recall)
+    job.keyword_track, job.keyword_score = job.track, job.score
     job.fingerprint = fingerprint(job)
     return job
 
@@ -115,7 +140,7 @@ def sort_jobs(jobs: list[Job], mode: str = "smart") -> list[Job]:
     elif mode == "score":
         key = lambda j: (track_rank(j), -j.score)
     else:  # smart
-        key = lambda j: (track_rank(j), -effective_score(j))
+        key = lambda j: (track_rank(j), -priority_score(j))
     return sorted(jobs, key=key)
 
 

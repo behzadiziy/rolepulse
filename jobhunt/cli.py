@@ -23,7 +23,7 @@ from .config import PROJECT_ROOT, Settings
 from .domain.tracks import TRACKS, resolve_track
 from .exporters.google_sheets import GoogleSheetsSync
 from .notifiers.telegram import TelegramNotifier
-from .sources import build_ats_source, build_client
+from .sources import build_ats_source, build_client, skipped_sources
 from .storage.repository import JobRepository
 
 
@@ -51,6 +51,10 @@ def build_parser() -> argparse.ArgumentParser:
                      help="send the status report to Telegram")
     run.add_argument("--no-export", action="store_true", help="skip writing local files")
     run.add_argument("--no-sheet", action="store_true", help="skip the Google Sheet sync")
+    run.add_argument("--providers", default=None,
+                     help="only these third-party providers this run, comma-separated")
+    run.add_argument("--free-only", action="store_true",
+                     help="skip every paid provider; free scrapers only")
 
     notify = sub.add_parser("notify", help="Telegram diagnostics and manual sends")
     notify.add_argument("--test", action="store_true", help="send a test message")
@@ -63,6 +67,35 @@ def build_parser() -> argparse.ArgumentParser:
                         help="verify access and create the tab/header if needed")
 
     sub.add_parser("doctor", help="check the environment and every integration")
+
+    sub.add_parser("sources", help="list every board and whether it will run")
+
+    providers = sub.add_parser("providers",
+                               help="third-party providers: config and budgets")
+    providers.add_argument("--dry-run", action="store_true",
+                           help="show the request each enabled provider would "
+                                "send, and spend nothing")
+
+    llm = sub.add_parser("llm", help="the optional OpenRouter layer")
+    llm.add_argument("--estimate", action="store_true",
+                     help="dry-run cost of one crawl; sends nothing, needs no key")
+    llm.add_argument("--compare", type=int, metavar="N", default=0,
+                     help="classify N stage-one survivors and show keyword vs LLM")
+    llm.add_argument("--status", action="store_true",
+                     help="configuration, cache size and recent spend")
+    llm.add_argument("--models", action="store_true",
+                     help="price the estimate against a few cheap models")
+    llm.add_argument("--fit-report", action="store_true",
+                     help="fit-score distribution and the top 10, over one crawl")
+    llm.add_argument("--cover-note", metavar="JOB_ID", default="",
+                     help="draft a cover note for one job (fingerprint or URL "
+                          "fragment); prints to stdout, never to the sheet")
+    llm.add_argument("--limit", type=int, default=0,
+                     help="cap how many jobs --fit-report scores")
+
+    ats = sub.add_parser("ats", help="ATS boards found by the harvester")
+    ats.add_argument("--all", action="store_true", dest="include_retired",
+                     help="include retired boards")
 
     sub.add_parser("stats", help="show what the database knows")
 
@@ -87,6 +120,12 @@ def apply_overrides(settings: Settings, args: argparse.Namespace) -> Settings:
     ):
         if value is not None:
             setattr(settings, attr, value)
+
+    providers = getattr(args, "providers", None)
+    if providers is not None:
+        settings.only_providers = [p.strip() for p in providers.split(",") if p.strip()]
+    if getattr(args, "free_only", False):
+        settings.free_only = True
     return settings
 
 
@@ -172,9 +211,445 @@ def cmd_sheets(settings: Settings, _args: argparse.Namespace) -> int:
     print(f"\nAccess: OK — '{status.spreadsheet_title}'")
     if status.created_tab:
         print(f"  Created tab '{status.sheet_name}'.")
+    if status.backup_path:
+        print(f"  Backed up the sheet as it was to {status.backup_path}")
+    if status.migrated_rows:
+        print(f"  Migrated {status.migrated_rows} rows onto the current columns.")
     if status.wrote_header:
         print("  Wrote the header row.")
     print(f"  {status.url}")
+    return 0
+
+
+def cmd_sources(settings: Settings, _args: argparse.Namespace) -> int:
+    """What will and won't run tonight, and why."""
+    from .sources import BOARDS, enabled
+
+    reasons = dict(skipped_sources(settings))
+    print(f"{'slug':<16} {'board':<22} status")
+    for slug, board in BOARDS.items():
+        status = "on" if slug not in reasons else f"off — {reasons[slug]}"
+        print(f"  {slug:<14} {board.name:<22} {status}")
+
+    print("\nATS boards configured by hand:")
+    ats = (
+        ("greenhouse", settings.greenhouse_companies),
+        ("lever", settings.lever_companies),
+        ("ashby", settings.ashby_companies),
+        ("workable", settings.workable_companies),
+        ("smartrecruiters", settings.smartrecruiters_companies),
+        ("recruitee", settings.recruitee_companies),
+        ("personio", settings.personio_companies),
+    )
+    for provider, tokens in ats:
+        print(f"  {provider:<16} {', '.join(tokens) if tokens else '(none)'}")
+
+    with JobRepository(settings.db_path) as repo:
+        discovered = repo.active_ats_boards()
+    print(f"\nATS boards discovered automatically: {len(discovered)} active "
+          f"(discovery {'on' if settings.ats_discovery else 'off'})")
+
+    if not enabled("reddit", settings):
+        print("\nToggle boards with JOBHUNT_SOURCES / JOBHUNT_DISABLE_SOURCES in .env.")
+    return 0
+
+
+def cmd_providers(settings: Settings, _args: argparse.Namespace) -> int:
+    """What is configured, what it may spend, and what it has spent."""
+    from .providers import REGISTRY, load_providers
+    from .providers.budget import BudgetLedger
+
+    configs, note = load_providers(settings.providers_file)
+    print(f"Config: {settings.providers_file}")
+    if note:
+        print(f"        {note}")
+    if not configs:
+        print("\nNo providers configured. The crawler runs without them.")
+        return 0
+
+    with JobRepository(settings.db_path) as repo:
+        ledger = BudgetLedger(repo)
+        print(f"\n  {'provider':<16} {'state':<34} {'monthly':>8} {'used':>6} "
+              f"{'/run':>5} {'prio':>5}")
+        for config in configs:
+            state = "ready" if config.configured else config.why_not()
+            if config.name not in REGISTRY:
+                state = "NO ADAPTER REGISTERED"
+            usage = ledger.report(config)
+            print(f"  {config.name:<16} {state[:34]:<34} "
+                  f"{config.monthly_budget or '-':>8} {usage['used']:>6} "
+                  f"{config.max_credits_per_run or '-':>5} {config.priority:>5}")
+
+        if getattr(_args, "dry_run", False):
+            _providers_dry_run(configs, ledger)
+        rows = repo.provider_usage_rows()
+    if rows:
+        print(f"\n  {'month':<10} {'provider':<16} {'credits':>8} {'requests':>9}")
+        for row in rows:
+            print(f"  {row['month']:<10} {row['provider']:<16} "
+                  f"{row['credits']:>8} {row['requests']:>9}")
+
+    print("\nKeys are read from the environment only, never from providers.yaml.")
+    return 0
+
+
+def _providers_dry_run(configs, ledger) -> None:
+    """Print the exact call each provider would make. Sends nothing.
+
+    The point of this command is that a free tier is easy to burn by
+    accident: 200 credits is one careless `limit` away from gone.
+    """
+    from .providers import REGISTRY
+
+    class Recorder:
+        """A client that captures the request instead of making it."""
+        timeout = 25
+
+        def __init__(self):
+            self.captured = None
+            self.session = self
+
+        def post(self, url, **kwargs):
+            self.captured = ("POST", url, kwargs)
+            raise _StopDryRun()
+
+        def get(self, url, **kwargs):
+            self.captured = ("GET", url, kwargs)
+            raise _StopDryRun()
+
+    print("\n── Dry run " + "─" * 50)
+    for config in configs:
+        if not config.configured:
+            continue
+        allowance, reason = ledger.allowance(config)
+        print(f"\n  {config.name}: allowance {allowance} credit(s)"
+              + (f" — {reason}" if reason else ""))
+        if allowance <= 0:
+            continue
+        provider_class = REGISTRY.get(config.name)
+        if provider_class is None:
+            print("    no adapter registered")
+            continue
+
+        recorder = Recorder()
+        try:
+            provider_class(config, recorder).fetch(allowance)
+        except _StopDryRun:
+            pass
+        except Exception as exc:  # noqa: BLE001
+            print(f"    would fail before sending: {type(exc).__name__}: {exc}")
+            continue
+
+        if not recorder.captured:
+            print("    made no request")
+            continue
+        method, url, kwargs = recorder.captured
+        print(f"    {method} {url}")
+        headers = {k: ("***redacted***" if k.lower() in
+                       ("authorization", "x-api-key", "x-rapidapi-key")
+                       else v) for k, v in (kwargs.get("headers") or {}).items()}
+        print(f"    headers {headers}")
+        body = kwargs.get("json") if kwargs.get("json") is not None else kwargs.get("params")
+        print(f"    body    {body}")
+
+
+class _StopDryRun(Exception):
+    """Raised to unwind out of a provider once its request is captured."""
+
+
+def cmd_ats(settings: Settings, args: argparse.Namespace) -> int:
+    with JobRepository(settings.db_path) as repo:
+        rows = repo.ats_board_rows()
+
+    if not args.include_retired:
+        rows = [row for row in rows if row["status"] == "active"]
+    if not rows:
+        print("No ATS boards discovered yet. Run a crawl.")
+        return 0
+
+    print(f"  {'provider':<16} {'token':<28} {'matches':>7}  {'status':<8} first seen")
+    for row in rows:
+        print(f"  {row['provider']:<16} {row['token'][:28]:<28} "
+              f"{row['matches_produced']:>7}  {row['status']:<8} {row['first_seen'][:10]}")
+    print(f"\n{len(rows)} board(s). Boards with no scored match after "
+          f"{settings.ats_retire_after_days} days stop being polled.")
+    return 0
+
+
+CHEAP_MODELS = (
+    "google/gemini-2.5-flash-lite",
+    "openai/gpt-5-nano",
+    "openai/gpt-4.1-nano",
+    "meta-llama/llama-3.3-70b-instruct",
+)
+
+
+def _stage_one(settings: Settings, args: argparse.Namespace):
+    """Run a real crawl and return (strict survivors, recall survivors, raw).
+
+    The estimate is only worth anything if it is measured on the jobs that
+    would really be sent, so this does the whole fetch — it just never calls
+    the model.
+    """
+    from . import pipeline
+    from .sources import build_client, build_sources
+
+    client = build_client(settings)
+    try:
+        with JobRepository(settings.db_path) as repo:
+            sources = build_sources(settings, client, repo.active_ats_boards())
+        print(f"Fetching {len(sources)} sources...")
+        raw, stats = pipeline.fetch_all(sources, settings.max_workers)
+    finally:
+        client.close()
+
+    strict = pipeline.match(raw, settings, recall=False)
+    recall = pipeline.match(raw, settings, recall=True)
+    return strict, recall, raw, stats
+
+
+def cmd_llm(settings: Settings, args: argparse.Namespace) -> int:
+    from .llm.estimate import estimate_batches, format_estimate
+    from .llm.prompts import PROMPT_VERSION, TASK
+    from .sources import build_client
+
+    actions = (args.estimate or args.compare or args.models
+               or args.fit_report or args.cover_note)
+    if args.status or not actions:
+        print(f"Key         : {'set' if settings.llm.api_key else 'NOT SET'}")
+        print(f"Model       : {settings.llm.model}")
+        print(f"Batch size  : {settings.llm.batch_size} jobs/request")
+        print(f"Confidence  : accept the LLM track at >= {settings.llm.min_confidence}")
+        print(f"Daily cap   : ${settings.llm.daily_cap_usd:.2f}")
+        print(f"Prompt ver. : v{PROMPT_VERSION} (task '{TASK}')")
+        print(f"Status      : {'ON' if settings.llm.configured else 'OFF — ' + settings.llm.why_not()}")
+
+        from .llm.cv import load_cv
+        cv = load_cv(settings.llm.cv_path)
+        print(f"CV          : {cv.describe()}")
+        if not cv.loaded:
+            print("              (fit scoring and cover notes stay off without one)")
+
+        with JobRepository(settings.db_path) as repo:
+            cached = repo.llm_cache_size(settings.llm.model, PROMPT_VERSION)
+            spend = repo.llm_spend_summary(7)
+            today = repo.llm_spend_today()
+        print(f"\nCached      : {cached} job(s) for this model + prompt version")
+        print(f"Spent today : ${today:.4f} of ${settings.llm.daily_cap_usd:.2f}")
+        if spend:
+            print(f"\n  {'day':<12} {'reqs':>5} {'jobs':>6} {'in tok':>9} "
+                  f"{'out tok':>8} {'cost':>9} {'fails':>6}")
+            for row in spend:
+                print(f"  {row['day']:<12} {row['requests']:>5} {row['jobs'] or 0:>6} "
+                      f"{row['prompt_tokens'] or 0:>9,} {row['completion_tokens'] or 0:>8,} "
+                      f"${row['cost'] or 0:>8.4f} {row['failures']:>6}")
+        if not actions:
+            return 0
+
+    if args.estimate or args.models:
+        strict, recall, raw, _ = _stage_one(settings, args)
+        print(f"\n── Stage one " + "─" * 48)
+        print(f"  raw postings crawled          {len(raw):,}")
+        print(f"  survive the strict filter     {len(strict):,}   (today's behaviour)")
+        print(f"  survive the loosened filter   {len(recall):,}   (what the LLM would see)")
+        print(f"  extra jobs the LLM must judge {len(recall) - len(strict):,}")
+
+        with JobRepository(settings.db_path) as repo:
+            keys = {job.fingerprint for job in recall}
+            cached = sum(1 for fp in keys if repo.llm_cache_get(
+                f"{fp}|{settings.llm.model}|v{PROMPT_VERSION}|{TASK}") is not None)
+
+        http = build_client(settings)
+        try:
+            models = CHEAP_MODELS if args.models else (settings.llm.model,)
+            for model in models:
+                try:
+                    estimate = estimate_batches(recall, model, settings.llm.batch_size, http)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"\n  {model}: could not price — {exc}")
+                    continue
+                estimate.cached = cached
+                print("\n" + format_estimate(estimate, f"── {model} " + "─" * max(4, 46 - len(model))))
+        finally:
+            http.close()
+
+        print("\n  Token counts are estimated at 4 chars/token (no tokenizer is")
+        print("  installed); treat them as +/-15%. Cost is priced against")
+        print("  OpenRouter's live rate card, fetched just now.")
+        print(f"\n  A daily run only pays for jobs it has not seen before, so the")
+        print(f"  figure above is the one-off first run. {cached} of {len(recall)} are cached already.")
+
+    if args.cover_note:
+        return _cmd_cover_note(settings, args)
+    if args.fit_report:
+        return _cmd_fit_report(settings, args)
+    if args.compare:
+        return _cmd_llm_compare(settings, args)
+    return 0
+
+
+def _load_cv_or_explain(settings: Settings):
+    from .llm.cv import load_cv
+
+    cv = load_cv(settings.llm.cv_path)
+    if not cv.loaded:
+        print(f"\nNo CV — {cv.error}.")
+        print("Point JOBHUNT_CV_PATH at a .md or .txt copy of your CV, or drop")
+        print("one at cv.md in the project root.")
+    return cv
+
+
+def _cmd_fit_report(settings: Settings, args: argparse.Namespace) -> int:
+    """Score a crawl for fit and show whether the scoring is calibrated."""
+    from .llm import LlmEnricher
+
+    if not settings.llm.configured:
+        print(f"\nCannot fit-score — {settings.llm.why_not()}.")
+        return 1
+    cv = _load_cv_or_explain(settings)
+    if not cv.loaded:
+        return 1
+
+    _, recall, _, _ = _stage_one(settings, args)
+    sample = recall[:args.limit] if args.limit else recall
+    print(f"\nFit-scoring {len(sample)} of {len(recall)} stage-one survivors "
+          f"against {cv.describe()}...")
+
+    http = build_client(settings)
+    try:
+        with JobRepository(settings.db_path) as repo:
+            status = LlmEnricher(settings.llm, repo, http).enrich(sample, cv=cv)
+    finally:
+        http.close()
+
+    print(f"\n{status.describe()}\n")
+    scored = [job for job in sample if job.fit_score is not None]
+    if not scored:
+        print("Nothing was scored — see the errors above.")
+        return 1
+
+    # Deciles, because the question is whether it uses the range or piles
+    # everything into one band.
+    print("── Fit score distribution " + "─" * 35)
+    buckets = {}
+    for job in scored:
+        buckets.setdefault(min(9, job.fit_score // 10), []).append(job)
+    widest = max(len(v) for v in buckets.values())
+    for decile in range(9, -1, -1):
+        group = buckets.get(decile, [])
+        bar = "█" * int(40 * len(group) / widest) if group else ""
+        share = 100 * len(group) / len(scored)
+        print(f"  {decile * 10:>3}-{decile * 10 + 9:<3} {len(group):>5} "
+              f"{share:>5.1f}%  {bar}")
+
+    values = sorted(job.fit_score for job in scored)
+    mean = sum(values) / len(values)
+    median = values[len(values) // 2]
+    spread = values[int(len(values) * 0.9)] - values[int(len(values) * 0.1)]
+    print(f"\n  n={len(values)}  min={values[0]}  median={median}  "
+          f"mean={mean:.1f}  max={values[-1]}  p10-p90 spread={spread}")
+    print(f"  {sum(1 for v in values if 65 <= v <= 75) * 100 / len(values):.0f}% "
+          f"landed in 65-75 — a high number here is the clustering to worry about.")
+
+    print("\n── Top 10 by fit " + "─" * 44)
+    for job in sorted(scored, key=lambda j: -j.fit_score)[:10]:
+        print(f"\n  {job.fit_score:>3}  {job.title[:64]}")
+        print(f"       {job.company[:34]} | {job.track} | rank {job.keyword_score}")
+        print(f"       {job.fit_verdict}")
+        if job.cv_gaps:
+            print(f"       gaps: {', '.join(job.cv_gaps)}")
+    print(f"\n  Cost of this report: ${status.cost:.4f}")
+    return 0
+
+
+def _cmd_cover_note(settings: Settings, args: argparse.Namespace) -> int:
+    """Draft a cover note for one job. Printed, never written to the sheet."""
+    from .llm import LlmEnricher
+
+    if not settings.llm.configured:
+        print(f"Cannot draft — {settings.llm.why_not()}.")
+        return 1
+    cv = _load_cv_or_explain(settings)
+    if not cv.loaded:
+        return 1
+
+    needle = args.cover_note.strip()
+    with JobRepository(settings.db_path) as repo:
+        matches = [
+            job for job in repo.load_jobs()
+            if job.fingerprint.startswith(needle) or needle.lower() in job.url.lower()
+        ]
+        if not matches:
+            print(f"No job matches {needle!r}. The Fingerprint column of the "
+                  f"sheet holds the id; a URL fragment works too.")
+            return 1
+        if len(matches) > 1:
+            print(f"{needle!r} matches {len(matches)} jobs — be more specific:")
+            for job in matches[:10]:
+                print(f"  {job.fingerprint}  {job.title[:56]} @ {job.company[:24]}")
+            return 1
+
+        job = matches[0]
+        http = build_client(settings)
+        try:
+            result = LlmEnricher(settings.llm, repo, http).cover_note(job, cv)
+        finally:
+            http.close()
+
+    if result.get("error"):
+        print(f"Could not draft a cover note — {result['error']}")
+        return 1
+
+    print(f"\n{job.title} @ {job.company}")
+    print(f"{job.url}\n")
+    print(result["cover_note"])
+    if result.get("missing_number"):
+        print("\n  NOTE: the CV had no usable number for sentence two — add one "
+              "to the CV rather than inventing it here.")
+    if result.get("missing_company_hook"):
+        print("\n  NOTE: the posting said nothing specific enough to praise "
+              "honestly, so sentence three is thin. Read the posting yourself.")
+    if result.get("cached"):
+        print("\n  (from cache — same job, same CV, same answer, no charge)")
+    return 0
+
+
+def _cmd_llm_compare(settings: Settings, args: argparse.Namespace) -> int:
+    """Classify a sample and print keyword track vs LLM track side by side."""
+    from .llm import LlmEnricher
+
+    if not settings.llm.configured:
+        print(f"\nCannot compare — {settings.llm.why_not()}.")
+        print("Set OPENROUTER_API_KEY in .env, then re-run.")
+        return 1
+
+    _, recall, _, _ = _stage_one(settings, args)
+    sample = recall[:args.compare]
+    print(f"\nClassifying {len(sample)} of {len(recall)} stage-one survivors...")
+
+    http = build_client(settings)
+    try:
+        with JobRepository(settings.db_path) as repo:
+            status = LlmEnricher(settings.llm, repo, http).enrich(sample)
+    finally:
+        http.close()
+
+    print(f"\n{status.describe()}\n")
+    print(f"  {'#':>3} {'keyword track':<16} {'LLM track':<16} {'conf':>5}  "
+          f"{'real location':<22} role")
+    disagree = 0
+    for index, job in enumerate(sample, start=1):
+        keyword = job.keyword_track or "(none)"
+        llm = job.llm_track or "(no answer)"
+        flag = " "
+        if job.llm_track and job.llm_track != (job.keyword_track or "None"):
+            disagree += 1
+            flag = "*"
+        print(f"{flag} {index:>3} {keyword:<16} {llm:<16} {job.llm_confidence:>5.2f}  "
+              f"{(job.real_location or '-')[:22]:<22} {job.title[:44]}")
+
+    print(f"\n  {disagree} of {len(sample)} disagree (marked *).")
+    print(f"  Cost of this sample: ${status.cost:.4f}")
     return 0
 
 
@@ -323,6 +798,10 @@ COMMANDS = {
     "notify": cmd_notify,
     "sheets": cmd_sheets,
     "doctor": cmd_doctor,
+    "sources": cmd_sources,
+    "providers": cmd_providers,
+    "ats": cmd_ats,
+    "llm": cmd_llm,
     "stats": cmd_stats,
     "check-ats": cmd_check_ats,
     "reset": cmd_reset,

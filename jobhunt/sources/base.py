@@ -25,6 +25,21 @@ class Source(ABC):
         board never takes down the run.
         """
 
+    @classmethod
+    def unavailable(cls, settings) -> str:
+        """Why this source cannot run at all, or "" when it can.
+
+        A source that needs an API key answers here instead of failing at
+        fetch time: a key you never configured is not a board that went down,
+        and reporting it as one trains you to ignore the outage list.
+        """
+        return ""
+
+    @classmethod
+    def build(cls, client, settings) -> "Source":
+        """Construct from settings. Overridden by sources needing a key."""
+        return cls(client)
+
     def __repr__(self) -> str:
         return f"<{type(self).__name__} {self.name}>"
 

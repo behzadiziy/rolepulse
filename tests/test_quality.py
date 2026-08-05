@@ -14,7 +14,8 @@ from jobhunt.domain.scoring import score  # noqa: E402
 from jobhunt.domain.tracks import TRACKS, UNRELIABLE_DATE_SOURCES  # noqa: E402
 from jobhunt.exporters.csv_export import WORKLIST_COLUMNS  # noqa: E402
 from jobhunt.exporters.google_sheets import (  # noqa: E402
-    COLUMNS, GoogleSheetsSync, _remap_rows,
+    COLUMNS, EXTRACTED_COLUMNS, FIT_COLUMNS, MANUAL_COLUMNS, PENDING_COLUMNS,
+    GoogleSheetsSync, _remap_rows,
 )
 from jobhunt.models import make_job  # noqa: E402
 
@@ -162,9 +163,19 @@ def test_engineering_titles_survive_the_new_exclusions():
 
 # ── sheet schema migration ───────────────────────────────────────────────────
 
-OLD_HEADER = ["Date added", "Priority", "Track", "Rank", "Age", "Role", "Company",
-              "Source", "Link", "STATUS", "Date applied", "Applied via",
-              "Follow-up sent", "Notes", "Fingerprint"]
+# v1: no date provenance, and "Age" before it was renamed.
+V1_HEADER = ["Date added", "Priority", "Track", "Rank", "Age", "Role", "Company",
+             "Source", "Link", "STATUS", "Date applied", "Applied via",
+             "Follow-up sent", "Notes", "Fingerprint"]
+
+# v2: what the live sheet carried before the 26-column enrichment schema.
+V2_HEADER = ["Date added", "Posted date", "Date accuracy", "Priority", "Track",
+             "Rank", "Age at add", "Role", "Company", "Source", "Link", "STATUS",
+             "Date applied", "Applied via", "Follow-up sent", "Notes", "Fingerprint"]
+
+V2_ROW = ["2026-07-29", "2026-07-22", "ok", "APPLY TODAY", "Magento 2", "72",
+          "7d", "PHP Magento Backend Developer", "TDot", "Djinni", "https://x",
+          "Applied", "2026-07-28", "email", "yes", "spoke to CTO", "abc123"]
 
 
 def test_migration_preserves_hand_edited_values():
@@ -172,7 +183,7 @@ def test_migration_preserves_hand_edited_values():
                "PHP Magento Backend Developer", "TDot", "Djinni", "https://x",
                "Applied", "2026-07-28", "email", "yes", "spoke to CTO", "abc123"]
 
-    [new_row] = _remap_rows(OLD_HEADER, [old_row])
+    [new_row] = _remap_rows(V1_HEADER, [old_row])
 
     assert len(new_row) == len(COLUMNS)
     for column, value in (("STATUS", "Applied"), ("Notes", "spoke to CTO"),
@@ -183,22 +194,64 @@ def test_migration_preserves_hand_edited_values():
 def test_migration_moves_age_into_the_renamed_column():
     old_row = ["2026-07-29", "", "DevOps", "44", "3d", "SRE", "Acme",
                "Djinni", "https://x", "Not started", "", "", "", "", "fp"]
-    [new_row] = _remap_rows(OLD_HEADER, [old_row])
+    [new_row] = _remap_rows(V1_HEADER, [old_row])
     assert new_row[COLUMNS.index("Age at add")] == "3d"
 
 
 def test_migration_leaves_brand_new_columns_empty():
     old_row = ["2026-07-29", "", "DevOps", "44", "3d", "SRE", "Acme",
                "Djinni", "https://x", "Not started", "", "", "", "", "fp"]
-    [new_row] = _remap_rows(OLD_HEADER, [old_row])
+    [new_row] = _remap_rows(V1_HEADER, [old_row])
     assert new_row[COLUMNS.index("Posted date")] == ""
     assert new_row[COLUMNS.index("Date accuracy")] == ""
 
 
 def test_migration_tolerates_short_rows():
-    [new_row] = _remap_rows(OLD_HEADER, [["2026-07-29", "", "DevOps"]])
+    [new_row] = _remap_rows(V1_HEADER, [["2026-07-29", "", "DevOps"]])
     assert len(new_row) == len(COLUMNS)
     assert new_row[COLUMNS.index("Track")] == "DevOps"
+
+
+# ── the 26-column enrichment schema ──────────────────────────────────────────
+
+def test_columns_are_the_agreed_twenty_six_in_order():
+    assert COLUMNS == [
+        "Date added", "Posted date", "Date accuracy", "Age at add", "Priority",
+        "Track", "Rank", "Fit score", "Fit verdict", "CV gaps", "Role",
+        "Company", "Real location", "Remote policy", "Salary", "Seniority",
+        "Visa / sponsorship", "Source", "Provider", "Link", "STATUS",
+        "Date applied", "Applied via", "Follow-up sent", "Notes", "Fingerprint",
+    ]
+    assert len(COLUMNS) == 26
+
+
+def test_pending_and_manual_columns_are_real_columns():
+    for column in PENDING_COLUMNS + MANUAL_COLUMNS + EXTRACTED_COLUMNS + FIT_COLUMNS:
+        assert column in COLUMNS
+
+
+def test_migration_from_the_previous_schema_keeps_every_value():
+    """Nothing the old sheet knew is lost on the way to 26 columns."""
+    [new_row] = _remap_rows(V2_HEADER, [V2_ROW])
+
+    assert len(new_row) == len(COLUMNS)
+    for column, value in zip(V2_HEADER, V2_ROW):
+        assert new_row[COLUMNS.index(column)] == value
+
+
+def test_migration_leaves_the_enrichment_columns_blank():
+    """They are populated by later stages, not backfilled from what we have."""
+    [new_row] = _remap_rows(V2_HEADER, [V2_ROW])
+    for column in PENDING_COLUMNS + EXTRACTED_COLUMNS + FIT_COLUMNS:
+        assert new_row[COLUMNS.index(column)] == "", column
+
+
+def test_migration_does_not_infer_real_location_from_the_old_sheet():
+    """The old sheet never had a location column, so there is nothing to move
+    — and guessing one would be worse than leaving it empty."""
+    assert "Real location" not in V2_HEADER
+    [new_row] = _remap_rows(V2_HEADER, [V2_ROW])
+    assert new_row[COLUMNS.index("Real location")] == ""
 
 
 # ── appended rows carry the new columns ──────────────────────────────────────

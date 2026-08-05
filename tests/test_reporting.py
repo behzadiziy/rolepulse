@@ -4,7 +4,9 @@ Message composition is a pure function, so the exact wording the admin sees
 is pinned here without touching the network.
 """
 
+import csv
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -12,7 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from jobhunt.config import TelegramSettings  # noqa: E402
 from jobhunt.domain.scoring import enrich  # noqa: E402
 from jobhunt.exporters.google_sheets import (  # noqa: E402
-    COLUMNS, GoogleSheetsSync, SheetsSettings, SheetStatus, _match_tab,
+    COLUMNS, EXTRACTED_COLUMNS, FIT_COLUMNS, MANUAL_COLUMNS, PENDING_COLUMNS,
+    GoogleSheetsSync, SheetsError, SheetsSettings, SheetStatus, _match_tab,
 )
 from jobhunt.models import make_job  # noqa: E402
 from jobhunt.notifiers.telegram import TelegramNotifier  # noqa: E402
@@ -142,8 +145,149 @@ def test_magento_rows_are_flagged_apply_today():
 def test_manual_columns_start_empty_so_edits_are_never_clobbered():
     row = GoogleSheetsSync._row(build())
     assert row[COLUMNS.index("STATUS")] == "Not started"
-    for column in ("Date applied", "Applied via", "Follow-up sent", "Notes"):
+    for column in MANUAL_COLUMNS:
         assert row[COLUMNS.index(column)] == ""
+
+
+def test_fit_columns_are_blank_without_a_cv():
+    row = GoogleSheetsSync._row(build())
+    for column in FIT_COLUMNS:
+        assert row[COLUMNS.index(column)] == "", column
+
+
+def test_fit_columns_carry_the_score_when_there_is_one():
+    job = build()
+    job.fit_score = 0
+    job.fit_verdict = "PHP CV against a Rust role"
+    job.cv_gaps = ["Rust", "systems programming"]
+    row = GoogleSheetsSync._row(job)
+
+    # 0 is a verdict, not a blank. Writing "" here would lose it.
+    assert row[COLUMNS.index("Fit score")] == 0
+    assert row[COLUMNS.index("Fit verdict")] == "PHP CV against a Rust role"
+    assert row[COLUMNS.index("CV gaps")] == "Rust; systems programming"
+
+
+def test_extracted_columns_are_blank_without_the_llm():
+    """No key means no extraction, and a blank cell is the honest answer —
+    the boards do not carry these facts in a structured field."""
+    row = GoogleSheetsSync._row(build())
+    for column in EXTRACTED_COLUMNS:
+        assert row[COLUMNS.index(column)] == "", column
+
+
+def test_extracted_columns_carry_the_llm_answer_when_there_is_one():
+    job = build()
+    job.real_location = "US only"
+    job.remote_policy = "Remote"
+    job.salary = "$120,000-$150,000/yr"
+    job.seniority = "Senior"
+    job.visa = "No sponsorship"
+    row = GoogleSheetsSync._row(job)
+
+    assert row[COLUMNS.index("Real location")] == "US only"
+    assert row[COLUMNS.index("Remote policy")] == "Remote"
+    assert row[COLUMNS.index("Salary")] == "$120,000-$150,000/yr"
+    assert row[COLUMNS.index("Seniority")] == "Senior"
+    assert row[COLUMNS.index("Visa / sponsorship")] == "No sponsorship"
+
+
+def test_every_other_column_is_actually_populated():
+    """The row is built from a name→value map, so a mistyped key would show up
+    as a silently empty column rather than a crash. This is what catches it."""
+    magento = enrich(make_job("Djinni", "Magento 2 Developer", "Acme",
+                              "https://example.com/job", "Remote",
+                              "magento 2 adobe commerce", "2026-07-22", ""))
+    row = GoogleSheetsSync._row(magento)
+
+    for index, column in enumerate(COLUMNS):
+        if column in PENDING_COLUMNS or column in MANUAL_COLUMNS:
+            continue
+        if column in EXTRACTED_COLUMNS or column in FIT_COLUMNS:
+            continue        # blank unless the optional LLM stage ran
+        assert str(row[index]).strip() != "", f"{column} came out empty"
+
+
+# ── the pre-migration backup ─────────────────────────────────────────────────
+
+class FakeSheet(GoogleSheetsSync):
+    """A sync wired to an in-memory tab instead of the Sheets API."""
+
+    def __init__(self, settings, rows):
+        super().__init__(settings)
+        self._tab = settings.sheet_name
+        self.rows = rows
+        self.writes = []
+
+    def _read_all(self):
+        return self.rows
+
+    def _write_values(self, values):
+        self.writes.append(values)
+
+
+V2_HEADER = ["Date added", "Posted date", "Date accuracy", "Priority", "Track",
+             "Rank", "Age at add", "Role", "Company", "Source", "Link", "STATUS",
+             "Date applied", "Applied via", "Follow-up sent", "Notes", "Fingerprint"]
+
+V2_ROW = ["2026-07-29", "2026-07-22", "ok", "", "Magento 2", "72", "7d",
+          "PHP Magento Backend Developer", "TDot", "Djinni", "https://x",
+          "Applied", "2026-07-28", "email", "yes", "spoke to CTO", "abc123"]
+
+
+def test_migration_writes_a_backup_of_the_sheet_as_it_was():
+    with tempfile.TemporaryDirectory() as td:
+        settings = SheetsSettings(sheet_name="Jobs", backup_dir=Path(td))
+        sheet = FakeSheet(settings, [V2_HEADER, V2_ROW])
+        status = SheetStatus()
+
+        sheet._ensure_schema(status)
+
+        assert status.migrated_rows == 1
+        assert status.backup_path is not None and status.backup_path.exists()
+
+        with status.backup_path.open(encoding="utf-8") as handle:
+            saved = list(csv.reader(handle))
+        # Verbatim — the old header and the old values, not the migrated ones.
+        assert saved == [V2_HEADER, V2_ROW]
+
+
+def test_nothing_is_rewritten_when_the_backup_cannot_be_written():
+    """Losing a hand-typed Notes column is the one unrecoverable failure here,
+    so no backup means no migration."""
+    settings = SheetsSettings(sheet_name="Jobs", backup_dir=None)
+    sheet = FakeSheet(settings, [V2_HEADER, V2_ROW])
+
+    try:
+        sheet._ensure_schema(SheetStatus())
+    except SheetsError as exc:
+        assert "backup" in str(exc)
+    else:
+        raise AssertionError("migrated without a backup")
+
+    assert sheet.writes == []
+
+
+def test_an_up_to_date_sheet_is_not_rewritten_or_backed_up():
+    with tempfile.TemporaryDirectory() as td:
+        settings = SheetsSettings(sheet_name="Jobs", backup_dir=Path(td))
+        sheet = FakeSheet(settings, [COLUMNS, GoogleSheetsSync._row(build())])
+        status = SheetStatus()
+
+        sheet._ensure_schema(status)
+
+        assert sheet.writes == []
+        assert status.backup_path is None
+        assert list(Path(td).iterdir()) == []
+
+
+def test_the_report_names_the_backup_file():
+    status = SheetStatus(enabled=True, ok=True, appended=2, migrated_rows=491,
+                         backup_path=Path("/out/sheet_backup_premigration_x.csv"))
+    text = status.describe()
+    assert "sheet_backup_premigration_x.csv" in text
+    assert "migrated 491 rows" in text
+    assert "2 rows appended" in text
 
 
 # ── tab resolution ───────────────────────────────────────────────────────────
