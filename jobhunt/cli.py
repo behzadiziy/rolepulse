@@ -424,11 +424,16 @@ def cmd_llm(settings: Settings, args: argparse.Namespace) -> int:
         print(f"Prompt ver. : v{PROMPT_VERSION} (task '{TASK}')")
         print(f"Status      : {'ON' if settings.llm.configured else 'OFF — ' + settings.llm.why_not()}")
 
-        from .llm.cv import load_cv
-        cv = load_cv(settings.llm.cv_path)
-        print(f"CV          : {cv.describe()}")
-        if not cv.loaded:
+        from .llm.cv import TRACK_SLUGS, load_cv_set
+        cvs = load_cv_set(settings.llm.cv_dir, settings.llm.cv_path)
+        print(f"CVs         : {cvs.describe()}")
+        if not cvs.loaded:
             print("              (fit scoring and cover notes stay off without one)")
+        else:
+            for track in TRACK_SLUGS:
+                cv = cvs.for_track(track)
+                where = Path(cv.path).name if cv else "— none, not scored"
+                print(f"  {track:<16} {where}")
 
         with JobRepository(settings.db_path) as repo:
             cached = repo.llm_cache_size(settings.llm.model, PROMPT_VERSION)
@@ -489,14 +494,14 @@ def cmd_llm(settings: Settings, args: argparse.Namespace) -> int:
 
 
 def _load_cv_or_explain(settings: Settings):
-    from .llm.cv import load_cv
+    from .llm.cv import load_cv_set
 
-    cv = load_cv(settings.llm.cv_path)
-    if not cv.loaded:
-        print(f"\nNo CV — {cv.error}.")
-        print("Point JOBHUNT_CV_PATH at a .md or .txt copy of your CV, or drop")
-        print("one at cv.md in the project root.")
-    return cv
+    cvs = load_cv_set(settings.llm.cv_dir, settings.llm.cv_path)
+    if not cvs.loaded:
+        print(f"\nNo CV — {cvs.error}.")
+        print("Put one CV per track in cv/ (magento.md, php.md, ai.md,")
+        print("devops.md), or point JOBHUNT_CV_PATH at a single .md/.txt file.")
+    return cvs
 
 
 def _cmd_fit_report(settings: Settings, args: argparse.Namespace) -> int:
@@ -506,19 +511,19 @@ def _cmd_fit_report(settings: Settings, args: argparse.Namespace) -> int:
     if not settings.llm.configured:
         print(f"\nCannot fit-score — {settings.llm.why_not()}.")
         return 1
-    cv = _load_cv_or_explain(settings)
-    if not cv.loaded:
+    cvs = _load_cv_or_explain(settings)
+    if not cvs.loaded:
         return 1
 
     _, recall, _, _ = _stage_one(settings, args)
     sample = recall[:args.limit] if args.limit else recall
     print(f"\nFit-scoring {len(sample)} of {len(recall)} stage-one survivors "
-          f"against {cv.describe()}...")
+          f"against {cvs.describe()}...")
 
     http = build_client(settings)
     try:
         with JobRepository(settings.db_path) as repo:
-            status = LlmEnricher(settings.llm, repo, http).enrich(sample, cv=cv)
+            status = LlmEnricher(settings.llm, repo, http).enrich(sample, cv=cvs)
     finally:
         http.close()
 
@@ -528,28 +533,20 @@ def _cmd_fit_report(settings: Settings, args: argparse.Namespace) -> int:
         print("Nothing was scored — see the errors above.")
         return 1
 
-    # Deciles, because the question is whether it uses the range or piles
-    # everything into one band.
-    print("── Fit score distribution " + "─" * 35)
-    buckets = {}
+    # Per track, not pooled. A single histogram hides the thing this report
+    # exists to catch: one CV being thinner than the others.
+    _distribution("ALL TRACKS", scored)
+    by_track = {}
     for job in scored:
-        buckets.setdefault(min(9, job.fit_score // 10), []).append(job)
-    widest = max(len(v) for v in buckets.values())
-    for decile in range(9, -1, -1):
-        group = buckets.get(decile, [])
-        bar = "█" * int(40 * len(group) / widest) if group else ""
-        share = 100 * len(group) / len(scored)
-        print(f"  {decile * 10:>3}-{decile * 10 + 9:<3} {len(group):>5} "
-              f"{share:>5.1f}%  {bar}")
+        by_track.setdefault(job.track or "(none)", []).append(job)
+    if len(by_track) > 1:
+        for track, group in sorted(by_track.items()):
+            _distribution(track, group)
 
-    values = sorted(job.fit_score for job in scored)
-    mean = sum(values) / len(values)
-    median = values[len(values) // 2]
-    spread = values[int(len(values) * 0.9)] - values[int(len(values) * 0.1)]
-    print(f"\n  n={len(values)}  min={values[0]}  median={median}  "
-          f"mean={mean:.1f}  max={values[-1]}  p10-p90 spread={spread}")
-    print(f"  {sum(1 for v in values if 65 <= v <= 75) * 100 / len(values):.0f}% "
-          f"landed in 65-75 — a high number here is the clustering to worry about.")
+    if status.fit_unscored:
+        print(f"\n  {status.fit_unscored} job(s) were not scored at all:")
+        for track, reason in sorted(status.fit_missing.items()):
+            print(f"    {track:<16} {reason}")
 
     print("\n── Top 10 by fit " + "─" * 44)
     for job in sorted(scored, key=lambda j: -j.fit_score)[:10]:
@@ -562,6 +559,31 @@ def _cmd_fit_report(settings: Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def _distribution(label: str, scored: list) -> None:
+    """One decile histogram. Deciles because the question is whether the
+    scoring uses the range or piles everything into one band."""
+    values = sorted(job.fit_score for job in scored)
+    if not values:
+        return
+    print(f"\n── {label} " + "─" * max(4, 44 - len(label)))
+    buckets = {}
+    for value in values:
+        buckets.setdefault(min(9, value // 10), []).append(value)
+    widest = max(len(v) for v in buckets.values())
+    for decile in range(9, -1, -1):
+        group = buckets.get(decile, [])
+        bar = "█" * int(34 * len(group) / widest) if group else ""
+        share = 100 * len(group) / len(values)
+        print(f"  {decile * 10:>3}-{decile * 10 + 9:<3} {len(group):>5} "
+              f"{share:>5.1f}%  {bar}")
+    mean = sum(values) / len(values)
+    median = values[len(values) // 2]
+    spread = values[int(len(values) * 0.9)] - values[int(len(values) * 0.1)]
+    clustered = sum(1 for v in values if 65 <= v <= 75) * 100 / len(values)
+    print(f"  n={len(values)}  min={values[0]}  median={median}  mean={mean:.1f}  "
+          f"max={values[-1]}  p10-p90={spread}  |  {clustered:.0f}% in 65-75")
+
+
 def _cmd_cover_note(settings: Settings, args: argparse.Namespace) -> int:
     """Draft a cover note for one job. Printed, never written to the sheet."""
     from .llm import LlmEnricher
@@ -569,8 +591,8 @@ def _cmd_cover_note(settings: Settings, args: argparse.Namespace) -> int:
     if not settings.llm.configured:
         print(f"Cannot draft — {settings.llm.why_not()}.")
         return 1
-    cv = _load_cv_or_explain(settings)
-    if not cv.loaded:
+    cvs = _load_cv_or_explain(settings)
+    if not cvs.loaded:
         return 1
 
     needle = args.cover_note.strip()
@@ -592,7 +614,7 @@ def _cmd_cover_note(settings: Settings, args: argparse.Namespace) -> int:
         job = matches[0]
         http = build_client(settings)
         try:
-            result = LlmEnricher(settings.llm, repo, http).cover_note(job, cv)
+            result = LlmEnricher(settings.llm, repo, http).cover_note(job, cvs)
         finally:
             http.close()
 

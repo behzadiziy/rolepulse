@@ -22,6 +22,7 @@ import re
 from dataclasses import dataclass, field
 
 from .client import LlmError, OpenRouterClient
+from .cv import CvSet
 from .prompts import (
     NONE_TRACK, NOT_STATED, PROMPT_VERSION, REMOTE_POLICIES, RESULT_FIELDS,
     RETRY_NUDGE, SENIORITIES, TASK, TASK_COVER, TASK_FIT, TRACKS,
@@ -63,6 +64,10 @@ class LlmRunStatus:
     fit_scored: int = 0
     fit_cached: int = 0
     fit_skipped_reason: str = ""
+    # Jobs on a track with no CV of its own. Counted rather than quietly
+    # scored against somebody else's CV.
+    fit_unscored: int = 0
+    fit_missing: dict = field(default_factory=dict)
 
     def describe(self) -> str:
         if not self.enabled:
@@ -75,6 +80,9 @@ class LlmRunStatus:
                          + (f" ({self.fit_cached} cached)" if self.fit_cached else ""))
         elif self.fit_skipped_reason:
             parts.append(f"no fit scoring ({self.fit_skipped_reason})")
+        if self.fit_unscored:
+            tracks = ", ".join(sorted(self.fit_missing))
+            parts.append(f"{self.fit_unscored} unscored — no CV for {tracks}")
         if self.requests:
             parts.append(f"{self.requests} request{'s' if self.requests != 1 else ''}")
         if self.fallback:
@@ -117,31 +125,65 @@ class LlmEnricher:
 
         self._run(jobs, status, TASK, "", build_messages, _clean_row, self._apply)
 
-        if cv is not None and cv.loaded:
-            self._run(
-                jobs, status, TASK_FIT, cv.digest,
-                lambda batch: build_fit_messages(batch, cv.text),
-                _clean_fit_row, self._apply_fit,
-                cached_counter="fit_cached", scored_counter="fit_scored",
-            )
-        else:
-            status.fit_skipped_reason = (cv.error if cv is not None
-                                         else "no CV configured")
+        # Fit scoring runs after classification on purpose: by now a job's
+        # track may have been corrected by the model, so the CV it is scored
+        # against reflects what the role actually is rather than what the
+        # keywords guessed.
+        self._fit(jobs, status, cv)
 
         if status.budget_stopped:
             log.warning("LLM daily cap of $%.2f reached — the rest of this run "
                         "scored on keywords.", self.settings.daily_cap_usd)
         return status
 
+    def _fit(self, jobs, status, cv) -> None:
+        """Score fit, one CV per track.
+
+        Jobs are grouped by the CV that answers for their track, so a request
+        carries one CV and the postings it is actually relevant to. That costs
+        at most a few extra requests — the CV is sent once per batch, and
+        mixing tracks into one batch would mean sending the wrong one.
+        """
+        cvs = cv if isinstance(cv, CvSet) else CvSet.of_single(cv)
+        if not cvs.loaded:
+            status.fit_skipped_reason = cvs.error or "no CV configured"
+            return
+
+        groups = {}
+        for job in jobs:
+            resolved = cvs.for_job(job)
+            if resolved is None:
+                track = job.track or "(none)"
+                status.fit_unscored += 1
+                status.fit_missing[track] = cvs.missing_for(job.track)
+                continue
+            groups.setdefault(resolved.digest, (resolved, []))[1].append(job)
+
+        for digest, (resolved, group) in sorted(groups.items()):
+            self._run(
+                group, status, TASK_FIT, digest,
+                # Bound at definition time: the loop variable would otherwise
+                # be whatever it happened to be when the lambda finally ran.
+                lambda batch, text=resolved.text: build_fit_messages(batch, text),
+                _clean_fit_row, self._apply_fit,
+                cached_counter="fit_cached", scored_counter="fit_scored",
+            )
+
+        for track, reason in sorted(status.fit_missing.items()):
+            log.info("  no fit score for %s jobs — %s", track, reason)
+
     def cover_note(self, job, cv) -> dict:
         """Draft one cover note. Cached like everything else, so asking twice
         for the same job costs once and answers the same."""
         if not self.settings.configured:
             return {"error": self.settings.why_not()}
-        if cv is None or not cv.loaded:
-            return {"error": cv.error if cv is not None else "no CV configured"}
 
-        key = self._key(job, TASK_COVER, cv.digest)
+        cvs = cv if isinstance(cv, CvSet) else CvSet.of_single(cv)
+        resolved = cvs.for_job(job)
+        if resolved is None:
+            return {"error": cvs.error or cvs.missing_for(job.track)}
+
+        key = self._key(job, TASK_COVER, resolved.digest)
         cached = self.repo.llm_cache_get(key)
         if cached is not None:
             cached["cached"] = True
@@ -150,7 +192,7 @@ class LlmEnricher:
         if self.repo.llm_spend_today() >= self.settings.daily_cap_usd:
             return {"error": f"daily cap of ${self.settings.daily_cap_usd:.2f} reached"}
 
-        messages = build_cover_messages(job, cv.text)
+        messages = build_cover_messages(job, resolved.text)
         for attempt in (1, 2):
             try:
                 text, usage = self.client.chat(messages)

@@ -690,3 +690,172 @@ def test_the_daily_cap_also_stops_fit_scoring():
             assert status.fit_scored == 0
             assert status.budget_stopped
             assert all(job.track is not None for job in jobs)
+
+
+# ── per-track CVs ────────────────────────────────────────────────────────────
+
+from jobhunt.llm.cv import DEFAULT_SLUG, TRACK_SLUGS, CvSet, load_cv_set  # noqa: E402
+
+
+def cv_dir_with(tmp, **files) -> Path:
+    directory = Path(tmp) / "cv"
+    directory.mkdir(exist_ok=True)
+    for slug, text in files.items():
+        (directory / f"{slug}.md").write_text(text)
+    return directory
+
+
+def test_each_track_gets_its_own_cv():
+    with tempfile.TemporaryDirectory() as td:
+        d = cv_dir_with(td, magento="magento CV", php="php CV", devops="devops CV")
+        cvs = load_cv_set(d)
+
+        assert cvs.for_track("Magento 2").text == "magento CV"
+        assert cvs.for_track("PHP / Laravel").text == "php CV"
+        assert cvs.for_track("DevOps").text == "devops CV"
+
+
+def test_a_track_with_no_cv_is_never_given_another_tracks():
+    """The whole reason for splitting them. A plausible 74 produced from the
+    wrong document is worse than a blank."""
+    with tempfile.TemporaryDirectory() as td:
+        cvs = load_cv_set(cv_dir_with(td, magento="magento CV", php="php CV"))
+        assert cvs.for_track("AI Automation") is None
+        assert cvs.for_track("DevOps") is None
+        assert "no ai.md" in cvs.missing_for("AI Automation")
+
+
+def test_an_explicit_default_cv_covers_the_gaps():
+    with tempfile.TemporaryDirectory() as td:
+        cvs = load_cv_set(cv_dir_with(td, magento="magento CV", default="general CV"))
+        assert cvs.for_track("Magento 2").text == "magento CV"
+        assert cvs.for_track("DevOps").text == "general CV"
+
+
+def test_a_single_cv_path_still_covers_every_track():
+    """Backwards compatibility: the pre-split configuration keeps working."""
+    with tempfile.TemporaryDirectory() as td:
+        path = Path(td) / "cv.md"
+        path.write_text("one CV")
+        cvs = load_cv_set(cv_dir=None, cv_path=path)
+
+        assert cvs.single
+        for track in TRACK_SLUGS:
+            assert cvs.for_track(track).text == "one CV"
+
+
+def test_an_explicit_path_overrides_the_directory():
+    with tempfile.TemporaryDirectory() as td:
+        d = cv_dir_with(td, magento="magento CV")
+        path = Path(td) / "override.md"
+        path.write_text("override CV")
+        cvs = load_cv_set(cv_dir=d, cv_path=path)
+        assert cvs.for_track("Magento 2").text == "override CV"
+
+
+def test_an_empty_or_missing_directory_explains_itself():
+    with tempfile.TemporaryDirectory() as td:
+        assert "no CV directory" in load_cv_set(Path(td) / "nope").error
+        (Path(td) / "cv").mkdir()
+        assert "none of" in load_cv_set(Path(td) / "cv").error
+
+
+def test_every_track_has_a_filename_safe_slug():
+    from jobhunt.domain.tracks import TRACKS
+    assert set(TRACK_SLUGS) == set(TRACKS)
+    for slug in TRACK_SLUGS.values():
+        assert slug == slug.lower() and "/" not in slug and " " not in slug
+
+
+def test_a_batch_never_mixes_two_cvs():
+    """One request carries one CV, so postings must be grouped by track.
+
+    The sentinels are deliberately meaningless strings: the fit prompt itself
+    contains the phrase "a brilliant PHP CV", so a marker like "PHP CV" would
+    match the instructions rather than the document under test.
+    """
+    with tempfile.TemporaryDirectory() as td:
+        with repo_in(td) as repo:
+            cvs = load_cv_set(cv_dir_with(td, magento="SENTINEL-ALPHA",
+                                          php="SENTINEL-BETA"))
+            magento = build(title="Magento 2 Developer", body="magento 2 adobe commerce")
+            php = build(title="Senior PHP Developer", body="php laravel")
+
+            enricher = LlmEnricher(settings(batch_size=10), repo, http=None)
+            enricher._client = FakeClient([
+                reply_for([magento, php], track="None", confidence=0.1),
+                fit_reply([magento]), fit_reply([php]),
+            ])
+            status = enricher.enrich([magento, php], cv=cvs)
+
+            assert status.fit_scored == 2
+            # Two fit requests, not one, and each carried exactly one CV.
+            fit_prompts = [c[-1]["content"] for c in enricher._client.calls[1:]]
+            assert len(fit_prompts) == 2
+            for prompt in fit_prompts:
+                assert ("SENTINEL-ALPHA" in prompt) != ("SENTINEL-BETA" in prompt)
+
+
+def test_unscored_jobs_are_counted_and_named():
+    with tempfile.TemporaryDirectory() as td:
+        with repo_in(td) as repo:
+            cvs = load_cv_set(cv_dir_with(td, php="SENTINEL-BETA"))
+            php = build(title="Senior PHP Developer", body="php laravel")
+            devops = build(title="DevOps Engineer", body="kubernetes terraform devops")
+
+            enricher = LlmEnricher(settings(), repo, http=None)
+            enricher._client = FakeClient([
+                reply_for([php, devops], track="None", confidence=0.1),
+                fit_reply([php]),
+            ])
+            status = enricher.enrich([php, devops], cv=cvs)
+
+            assert status.fit_scored == 1
+            assert status.fit_unscored == 1
+            assert "DevOps" in status.fit_missing
+            assert devops.fit_score is None
+            assert devops.track is not None          # still reported
+
+
+def test_two_cvs_get_two_cache_keys_for_one_job():
+    """Otherwise re-running after moving a job between tracks would serve the
+    score from the wrong CV."""
+    a = cache_key("fp", "m", 1, TASK_FIT, "digest-magento")
+    b = cache_key("fp", "m", 1, TASK_FIT, "digest-php")
+    assert a != b
+
+
+def test_the_cover_note_uses_the_track_s_own_cv():
+    with tempfile.TemporaryDirectory() as td:
+        with repo_in(td) as repo:
+            cvs = load_cv_set(cv_dir_with(td, magento="SENTINEL-ALPHA",
+                                          php="SENTINEL-BETA"))
+            job = build(title="Magento 2 Developer", body="magento 2 adobe commerce")
+            job.track = "Magento 2"
+
+            enricher = LlmEnricher(settings(), repo, http=None)
+            enricher._client = FakeClient([json.dumps({"cover_note": "A. B. C."})])
+            enricher.cover_note(job, cvs)
+
+            prompt = enricher._client.calls[0][-1]["content"]
+            assert "SENTINEL-ALPHA" in prompt and "SENTINEL-BETA" not in prompt
+
+
+def test_a_cover_note_for_a_track_with_no_cv_says_so():
+    with tempfile.TemporaryDirectory() as td:
+        with repo_in(td) as repo:
+            cvs = load_cv_set(cv_dir_with(td, magento="SENTINEL-ALPHA"))
+            job = build(title="DevOps Engineer", body="kubernetes terraform devops")
+            job.track = "DevOps"
+            result = LlmEnricher(settings(), repo, None).cover_note(job, cvs)
+            assert "no devops.md" in result.get("error", "")
+
+
+def test_the_real_cv_directory_covers_magento_and_php():
+    """The two CVs actually written for this project load and are distinct."""
+    cvs = load_cv_set(Path(__file__).resolve().parent.parent / "cv")
+    if not cvs.loaded:
+        return                                    # not present on a fresh clone
+    magento, php = cvs.for_track("Magento 2"), cvs.for_track("PHP / Laravel")
+    assert magento is not None and php is not None
+    assert magento.digest != php.digest

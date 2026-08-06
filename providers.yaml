@@ -59,6 +59,9 @@ providers:
   #   results_path   where the list of jobs sits, e.g. "data" or "" for a bare list
   #   field_map      our field -> theirs; a dotted path or a list of candidates
 
+  # No self-serve signup and no advertised free tier: jobdatafeeds.com lists
+  # only an email address (data@techmap.io). monthly_budget below is a guess,
+  # not a documented figure.
   techmap:
     enabled: false
     api_key_env: TECHMAP_API_KEY
@@ -79,18 +82,26 @@ providers:
       description: [text, description]
       posted: [dateCreated, datePosted]
 
+  # Free tier: 1,000 jobs/month, charged per JOB RETURNED (not per request),
+  # confirmed on jobspipe.dev. The domain is .dev — jobspipe.com is a parked
+  # page, and pointing at it produced a confusing failure.
   jobspipe:
     enabled: false
     api_key_env: JOBSPIPE_API_KEY
-    monthly_budget: 500
+    monthly_budget: 1000
     max_credits_per_run: 25
     priority: 3
     paid: true
-    base_url: https://api.jobspipe.com/v1/jobs
+    base_url: https://api.jobspipe.dev/v1/jobs
     options:
       auth: bearer
       results_path: results
 
+  # NOT USABLE THROUGH THE GENERIC MAPPER. LoopCV's API is a two-step,
+  # stateful flow — POST /connect/loop creates a saved search that runs on
+  # their schedule, then GET /connect/loop/{loopId}/jobs polls it — on
+  # b2b-api.loopcv.com, with keys issued by sales rather than self-serve.
+  # It needs a purpose-written adapter. Left here as a placeholder.
   loopcv:
     enabled: false
     api_key_env: LOOPCV_API_KEY
@@ -98,7 +109,7 @@ providers:
     max_credits_per_run: 20
     priority: 4
     paid: true
-    base_url: https://api.loopcv.pro/v1/jobs
+    base_url: https://b2b-api.loopcv.com/connect/loop
     options:
       auth: header
       auth_name: X-API-KEY

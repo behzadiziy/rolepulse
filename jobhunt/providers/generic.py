@@ -202,14 +202,14 @@ class Techmap(GenericProvider):
 
 class JobsPipe(GenericProvider):
     name = "jobspipe"
-    default_url = "https://api.jobspipe.com/v1/jobs"
+    default_url = "https://api.jobspipe.dev/v1/jobs"
     default_auth = "bearer"
     default_results_path = "results"
 
 
 class LoopCv(GenericProvider):
     name = "loopcv"
-    default_url = "https://api.loopcv.pro/v1/jobs"
+    default_url = "https://b2b-api.loopcv.com/connect/loop"
     default_auth = "header"
     default_auth_name = "X-API-KEY"
     default_results_path = "jobs"

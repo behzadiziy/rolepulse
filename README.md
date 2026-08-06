@@ -67,7 +67,7 @@ jobhunt/
 ├── llm/               the optional OpenRouter layer (off without a key)
 │   ├── prompts.py       the prompts and their per-task versions
 │   ├── enrich.py        batching, caching, retry, fallback, spend cap
-│   ├── cv.py            loading and hashing the CV
+│   ├── cv.py            resolving and hashing one CV per track
 │   ├── client.py        OpenRouter chat + live pricing
 │   └── estimate.py      dry-run cost of a crawl
 ├── providers/         optional third-party job-data APIs (off by default)
@@ -85,7 +85,7 @@ data/jobs.db           the dedupe index (gitignored)
 output/                jobs.html, jobs.csv, worklist.csv (gitignored)
 scripts/               run_daily.sh, install_timer.sh
 systemd/               the 10:00 timer and its service unit
-tests/                 204 tests, no network required
+tests/                 217 tests, no network required
 legacy/                the original single-file v2 script, kept for reference
 ```
 
@@ -214,9 +214,17 @@ python3 -m jobhunt llm --estimate --models   # before spending anything
 
 ### CV fit scoring
 
-A third task, on the same batching, caching and cap. It needs a CV as `.md`
-or `.txt` at `JOBHUNT_CV_PATH` (or `cv.md` in the project root); without one
-it stays off and the other two tasks carry on.
+A third task, on the same batching, caching and cap. It needs **one CV per
+track** in `cv/`, named by slug — `magento.md`, `php.md`, `ai.md`,
+`devops.md`, plus an optional `default.md`. Without any, it stays off and the
+other two tasks carry on. `JOBHUNT_CV_PATH` overrides the lot with a single
+CV used for every track.
+
+A track with no CV of its own is **not** scored against another track's. Those
+jobs go unscored and the run reports how many and why — a plausible-looking 74
+produced from the wrong document is worse than a blank cell. Batches are
+grouped by CV so one request always carries exactly one, which costs a handful
+of extra requests and nothing else.
 
 Each stage-one survivor gets a 0-100 **Fit score**, a one-line **Fit verdict**
 naming what decided it, and up to four **CV gaps** — things the posting asks
@@ -225,9 +233,10 @@ for that the CV does not evidence. The prompt anchors the bands explicitly
 role), because an unanchored 0-100 scale is exactly what makes a model put
 everything between 65 and 75.
 
-**The CV's hash is part of the fit cache key.** Edit the CV and every fit
-score recomputes; leave it alone and a re-run is free. Without that, a re-run
-would answer confidently about a document that no longer exists.
+**Each CV's hash is part of its fit cache key.** Edit a CV and its scores
+recompute; leave it alone and a re-run is free. Two CVs mean two independent
+sets of cache rows, so nothing collides. Without that, a re-run would answer
+confidently about a document that no longer exists.
 
 Fit then leads the ordering. `priority_score()` uses the fit score when there
 is one and falls back to the decayed keyword Rank when there isn't, capped at

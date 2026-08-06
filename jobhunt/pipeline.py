@@ -18,7 +18,7 @@ from .domain.tracks import TRACK_ORDER
 from .exporters import export_all
 from .exporters.google_sheets import GoogleSheetsSync, SheetStatus
 from .llm import LlmEnricher, LlmRunStatus
-from .llm.cv import load_cv
+from .llm.cv import load_cv_set
 from .models import Job
 from .notifiers.telegram import NotificationReport, TelegramNotifier
 from .providers import REGISTRY as PROVIDER_REGISTRY, load_providers, run_providers
@@ -252,7 +252,7 @@ def run(
             # keyword guess it just corrected.
             # Read once per run, not once per batch: the CV does not change
             # mid-crawl and its hash keys every fit cache row.
-            cv = load_cv(settings.llm.cv_path)
+            cv = load_cv_set(settings.llm.cv_dir, settings.llm.cv_path)
             if settings.llm.configured:
                 log.info("CV: %s", cv.describe())
 

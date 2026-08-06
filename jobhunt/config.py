@@ -90,6 +90,10 @@ class LlmSettings:
     enabled: bool = True
     # Fit scoring needs a CV. No CV = no fit scoring, and the rest of the
     # layer carries on: it is one task of three, not a prerequisite.
+    #
+    # cv_dir holds one CV per track (magento.md, php.md, ai.md, devops.md).
+    # cv_path is the override that uses a single CV for every track.
+    cv_dir: "Path | None" = None
     cv_path: "Path | None" = None
 
     @property
@@ -236,17 +240,31 @@ def _llm_settings() -> LlmSettings:
         daily_cap_usd=_env_float("JOBHUNT_LLM_DAILY_CAP_USD", defaults.daily_cap_usd),
         timeout=_env_int("JOBHUNT_LLM_TIMEOUT", defaults.timeout),
         enabled=_env_flag("JOBHUNT_LLM", defaults.enabled),
+        cv_dir=_cv_dir(),
         cv_path=_cv_path(),
     )
 
 
+def _cv_dir() -> "Path | None":
+    """Where the per-track CVs live. cv/ in the project root by default."""
+    raw = os.environ.get("JOBHUNT_CV_DIR", "").strip()
+    if not raw:
+        default = PROJECT_ROOT / "cv"
+        return default if default.is_dir() else None
+    candidate = Path(raw).expanduser()
+    return candidate if candidate.is_absolute() else PROJECT_ROOT / candidate
+
+
 def _cv_path() -> "Path | None":
+    """An explicit single CV, used for every track. Overrides cv_dir.
+
+    Only honoured when set deliberately; the legacy cv.md in the project root
+    is still picked up so an older install keeps working.
+    """
     raw = os.environ.get("JOBHUNT_CV_PATH", "").strip()
     if not raw:
-        # A cv.md sitting in the project root is the obvious default; not
-        # finding one is normal and simply leaves fit scoring off.
-        default = PROJECT_ROOT / "cv.md"
-        return default if default.exists() else None
+        legacy = PROJECT_ROOT / "cv.md"
+        return legacy if legacy.exists() else None
     candidate = Path(raw).expanduser()
     return candidate if candidate.is_absolute() else PROJECT_ROOT / candidate
 
