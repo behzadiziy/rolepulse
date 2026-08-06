@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .config import Settings
 from .domain import filters
-from .domain.scoring import dedupe, effective_score, enrich, sort_jobs
+from .domain.scoring import dedupe, enrich, priority_score, sort_jobs
 from .domain.tracks import TRACK_ORDER
 from .exporters import export_all
 from .exporters.google_sheets import GoogleSheetsSync, SheetStatus
@@ -329,11 +329,21 @@ def format_console(result: RunResult, settings: Settings, per_track_preview: int
             continue
         lines.append(f"── {track}  ({len(group)}) " + "─" * max(4, 46 - len(track)))
         for job in group[:per_track_preview]:
+            # Show the number the list is actually ORDERED by. Printing the
+            # keyword rank beside a fit-ordered list made the output look
+            # unsorted, which is worse than either number on its own.
+            fit = job.fit_score is not None
             lines.append(
-                f"  [{round(effective_score(job)):>3}] {job.age_label:>5}  "
+                f"  [{round(priority_score(job)):>3}{'*' if fit else ' '}] "
+                f"{job.age_label:>5}  "
                 f"{job.title[:46]:<46} | {job.company[:18]}"
             )
             lines.append(f"                {job.url}")
+        lines.append("")
+
+    if any(j.fit_score is not None for j in result.reported):
+        lines.append("  * = CV fit score. Unmarked rows are keyword rank — no CV")
+        lines.append("    for that track, so they were never fit-scored.")
         lines.append("")
 
     lines.append("── Sources " + "─" * 50)
