@@ -43,6 +43,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--per-track", type=int, default=None, help="max results per track")
     run.add_argument("--max-age", type=int, default=None,
                      help="only jobs posted within N days (0 = no limit)")
+    run.add_argument("--remote", default=None,
+                     help="comma-separated remote policies to keep, e.g. remote,hybrid")
     run.add_argument("--sort", default=None, choices=["smart", "date", "score"],
                      help="smart = match quality decayed by age (default)")
     run.add_argument("--region", default=None, choices=["us", "eu", "any"],
@@ -120,6 +122,10 @@ def apply_overrides(settings: Settings, args: argparse.Namespace) -> Settings:
     ):
         if value is not None:
             setattr(settings, attr, value)
+
+    remote = getattr(args, "remote", None)
+    if remote is not None:
+        settings.remote_only = {v.strip().lower() for v in remote.split(",") if v.strip()}
 
     providers = getattr(args, "providers", None)
     if providers is not None:
