@@ -1,0 +1,36 @@
+# Environment and secrets
+.env
+credentials.json
+
+# Python virtual environment
+.venv/
+venv/
+ENV/
+env/
+
+# Python bytecode & cache
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# SQLite & temporary databases
+*.db
+*.sqlite
+*.sqlite3
+jobs_temp.db
+
+# Scrapy cache & logs
+.scrapy/
+*.log
+scraper.log
+
+# IDE & OS files
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+
+# Scratch & temporary test samples
+samples/
