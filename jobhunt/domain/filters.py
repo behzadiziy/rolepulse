@@ -5,7 +5,7 @@ pulled from the boards is irrelevant, and there is no point scoring it.
 """
 
 from ..models import Job
-from .tracks import ALL_KEYWORDS, EXCLUDE, REGION_LOCKS
+from .tracks import ALL_KEYWORDS, DACH_TITLE_MARKERS, EXCLUDE, REGION_LOCKS
 
 
 def is_relevant(job: Job) -> bool:
@@ -28,7 +28,15 @@ def region_ok(job: Job, region: str) -> bool:
     if not locks:
         return True
     text = f"{job.location} {job.title} {job.description[:800]}".lower()
-    return not any(lock in text for lock in locks)
+    if any(lock in text for lock in locks):
+        return False
+    # German-language job titles (m/w/d, m/f/d, etc.) are DACH-region roles
+    # that would never be relevant for US targeting.
+    if region == "us":
+        title_lower = job.title.lower()
+        if any(marker in title_lower for marker in DACH_TITLE_MARKERS):
+            return False
+    return True
 
 
 def location_ok(job: Job, required: list[str]) -> bool:
