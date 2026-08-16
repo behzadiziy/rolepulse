@@ -12,7 +12,8 @@ class SyncManager:
         self.credentials_file = os.getenv("GSPREAD_CREDENTIALS_FILE", "credentials.json")
         self.sheet_name = os.getenv("GSPREAD_SHEET_NAME", "RemoteYeahJobs")
         self.bot_token = os.getenv("TELEGRAM_BOT_TOKEN")
-        self.chat_id = os.getenv("TELEGRAM_CHAT_ID")
+        raw_chat_id = os.getenv("TELEGRAM_CHAT_ID", "")
+        self.chat_ids = [cid.strip() for cid in raw_chat_id.replace(";", ",").split(",") if cid.strip()]
         
         # Core Mapping: Keywords in Job Title/Tags -> Target Worksheet Tab Name
         self.category_mapping = {
@@ -147,8 +148,8 @@ class SyncManager:
         return len(new_rows)
 
     def _send_telegram_alert(self, summary: Dict[str, int]) -> None:
-        """Send a single clean summary alert to Telegram if new jobs were added."""
-        if not self.bot_token or not self.chat_id or self.bot_token == "your_telegram_bot_token":
+        """Send summary alerts to all configured Telegram chat IDs if new jobs were added."""
+        if not self.bot_token or not self.chat_ids or self.bot_token == "your_telegram_bot_token":
             return
 
         # Sum up all successful categorizations
@@ -169,7 +170,9 @@ class SyncManager:
             text += f"• `{tab}`: +{count} jobs\n"
 
         url = f"https://api.telegram.org/bot{self.bot_token}/sendMessage"
-        try:
-            requests.post(url, json={"chat_id": self.chat_id, "text": text, "parse_mode": "Markdown"}, timeout=10)
-        except Exception as e:
-            print(f"Failed to send Telegram alert: {e}")
+        for cid in self.chat_ids:
+            try:
+                requests.post(url, json={"chat_id": cid, "text": text, "parse_mode": "Markdown"}, timeout=10)
+                print(f"Sent Telegram alert to chat_id: {cid}")
+            except Exception as e:
+                print(f"Failed to send Telegram alert to {cid}: {e}")
