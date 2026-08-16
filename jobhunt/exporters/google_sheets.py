@@ -316,7 +316,7 @@ class GoogleSheetsSync:
             "POST",
             f"/values/{self._range('A1')}:append",
             params={
-                "valueInputOption": "USER_ENTERED",
+                "valueInputOption": "RAW",
                 "insertDataOption": "INSERT_ROWS",
             },
             json={"values": rows},
