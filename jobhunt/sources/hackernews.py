@@ -20,6 +20,22 @@ COMMENTS = "https://hn.algolia.com/api/v1/search?tags=comment,story_{story_id}&h
 _ROLE_RE = re.compile(r"(hiring|seeking|looking for)\s+(?:an?\s+)?([^.,;|]{6,70})", re.I)
 
 
+def _is_garbage(job: Job) -> bool:
+    """Reject comments that were not successfully parsed into job listings."""
+    title = job.title.strip()
+    # Unparsed: raw comment text dumped into both fields
+    if title == job.company.strip():
+        return True
+    # Job-seeker posts, not job listings
+    lower = title.lower()
+    if any(lower.startswith(p) for p in ("location:", "hi ", "hello ", "http")):
+        return True
+    # Extremely long titles are unparsed comment bodies
+    if len(title) > 120:
+        return True
+    return False
+
+
 class HackerNews(Source):
     name = "HN WhoIsHiring"
 
@@ -57,4 +73,4 @@ class HackerNews(Source):
                     hit.get("created_at"),
                 )
             )
-        return jobs
+        return [j for j in jobs if not _is_garbage(j)]
