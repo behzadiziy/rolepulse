@@ -56,6 +56,14 @@ TRACKS: dict[str, dict] = {
             "machine learning", " ml ", "ml/", "artificial intelligence",
             "genai", "nlp", "prompt engineer", "vector database",
         ],
+        # Roles that match a core keyword (often "automation") but are
+        # clearly not AI/ML engineering positions.
+        "negative_title": [
+            "financial analyst", "account executive", "partnerships manager",
+            "revenue enablement", "sales engineer", "qa engineer",
+            "quality assurance", "product manager", "product designer",
+            "solutions consultant", "forward deployed",
+        ],
         "keywords": {
             "ai automation": 7, "ai engineer": 5, "llm": 5, "rag": 4,
             "langchain": 5, "openai": 4, "anthropic": 4, "claude": 3,
@@ -74,6 +82,16 @@ TRACKS: dict[str, dict] = {
             "site reliability", "platform engineer", "infrastructure",
             "cloud engineer", "cloud architect", "ci/cd", "ansible",
             "systems engineer", "it operations",
+        ],
+        # Roles that matched via description keywords (docker, aws, etc.)
+        # but are clearly not DevOps/SRE positions.
+        "negative_title": [
+            "react native", "mobile engineer", "mobile developer",
+            "frontend engineer", "front-end engineer", "front end engineer",
+            "vue", "angular", "ios engineer", "android engineer",
+            "ios developer", "android developer",
+            "java developer", "ruby", "fullstack", "full-stack", "full stack",
+            "data analyst", "data entry", "financial",
         ],
         "keywords": {
             "devops": 6, "kubernetes": 5, "docker": 4, "terraform": 5,
@@ -130,6 +148,13 @@ EXCLUDE = [
     "on-site only", "onsite only", "hybrid only", "no remote",
     "praktikum", "pflichtpraktikum", "werkstudent", "ausbildung",
     "minijob", "duales studium", "trainee-programm", "schülerpraktikum",
+]
+
+# Common German job-title gender markers that indicate DACH-region roles.
+# Used by the region filter to catch German-language postings when targeting US.
+DACH_TITLE_MARKERS = [
+    "(m/w/d)", "(w/m/d)", "(m/f/d)", "(f/m/d)", "(m/w/x)", "(w/m/x)",
+    "(d/f/m)", "(all genders)", "(m/f/x)", "(gn)",
 ]
 
 # Non-engineering titles. Disqualifying outright rather than penalised:
