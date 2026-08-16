@@ -13,7 +13,7 @@ from .base import PartialFetchMixin, Source
 
 FEED = "https://djinni.co/jobs/rss/?primary_keyword={keyword}"
 KEYWORDS = ("PHP", "DevOps", "Python")
-UNKNOWN_COMPANY = "(see posting)"
+UNKNOWN_COMPANY = "Undisclosed (Djinni)"
 
 _LEADING_COMPANY_RE = re.compile(r"^([A-Z][\w&.\- ]{2,40}?)\s*(?:—|–|-|\||,)")
 
