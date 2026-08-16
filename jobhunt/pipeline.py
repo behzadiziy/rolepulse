@@ -109,6 +109,16 @@ def match(jobs: list[Job], settings: Settings, track: str | None = None,
 
     if settings.max_age_days:
         matched = [j for j in matched if j.age_days <= settings.max_age_days]
+
+    # remote_policy is only known after enrich() above ran, so this can't be
+    # a cheap pre-filter like the rest of filters.py — it has to sit here.
+    # Jobs the LLM never classified (skipped, off, or below confidence) have
+    # remote_policy == "" and are kept rather than silently dropped.
+    if settings.remote_only:
+        matched = [
+            j for j in matched
+            if not j.remote_policy or j.remote_policy.lower() in settings.remote_only
+        ]
     return matched
 
 

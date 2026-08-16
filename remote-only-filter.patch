@@ -1,0 +1,65 @@
+diff --git a/jobhunt/cli.py b/jobhunt/cli.py
+index d071d91..9d8662b 100644
+--- a/jobhunt/cli.py
++++ b/jobhunt/cli.py
+@@ -43,6 +43,8 @@ def build_parser() -> argparse.ArgumentParser:
+     run.add_argument("--per-track", type=int, default=None, help="max results per track")
+     run.add_argument("--max-age", type=int, default=None,
+                      help="only jobs posted within N days (0 = no limit)")
++    run.add_argument("--remote", default=None,
++                     help="comma-separated remote policies to keep, e.g. remote,hybrid")
+     run.add_argument("--sort", default=None, choices=["smart", "date", "score"],
+                      help="smart = match quality decayed by age (default)")
+     run.add_argument("--region", default=None, choices=["us", "eu", "any"],
+@@ -121,6 +123,10 @@ def apply_overrides(settings: Settings, args: argparse.Namespace) -> Settings:
+         if value is not None:
+             setattr(settings, attr, value)
+ 
++    remote = getattr(args, "remote", None)
++    if remote is not None:
++        settings.remote_only = {v.strip().lower() for v in remote.split(",") if v.strip()}
++
+     providers = getattr(args, "providers", None)
+     if providers is not None:
+         settings.only_providers = [p.strip() for p in providers.split(",") if p.strip()]
+diff --git a/jobhunt/config.py b/jobhunt/config.py
+index 0974e1e..ed97ca7 100644
+--- a/jobhunt/config.py
++++ b/jobhunt/config.py
+@@ -154,6 +154,7 @@ class Settings:
+     min_score: int = 0
+     per_track: int = 25
+     max_age_days: int = 0  # 0 = no limit
++    remote_only: set = field(default_factory=set)  # empty = no filter
+     sort_mode: str = "smart"
+     required_locations: list[str] = field(default_factory=list)
+ 
+@@ -175,6 +176,7 @@ class Settings:
+         settings.per_track = _env_int("JOBHUNT_PER_TRACK", settings.per_track)
+         settings.min_score = _env_int("JOBHUNT_MIN_SCORE", settings.min_score)
+         settings.max_age_days = _env_int("JOBHUNT_MAX_AGE_DAYS", settings.max_age_days)
++        settings.remote_only = {v.lower() for v in _env_list("JOBHUNT_REMOTE_ONLY")}
+         settings.timeout = _env_int("JOBHUNT_TIMEOUT", settings.timeout)
+         settings.max_workers = _env_int("JOBHUNT_MAX_WORKERS", settings.max_workers)
+ 
+diff --git a/jobhunt/pipeline.py b/jobhunt/pipeline.py
+index 8b29c9c..a4be627 100644
+--- a/jobhunt/pipeline.py
++++ b/jobhunt/pipeline.py
+@@ -109,6 +109,16 @@ def match(jobs: list[Job], settings: Settings, track: str | None = None,
+ 
+     if settings.max_age_days:
+         matched = [j for j in matched if j.age_days <= settings.max_age_days]
++
++    # remote_policy is only known after enrich() above ran, so this can't be
++    # a cheap pre-filter like the rest of filters.py — it has to sit here.
++    # Jobs the LLM never classified (skipped, off, or below confidence) have
++    # remote_policy == "" and are kept rather than silently dropped.
++    if settings.remote_only:
++        matched = [
++            j for j in matched
++            if not j.remote_policy or j.remote_policy.lower() in settings.remote_only
++        ]
+     return matched
+ 
+ 

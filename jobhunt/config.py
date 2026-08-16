@@ -154,6 +154,7 @@ class Settings:
     min_score: int = 0
     per_track: int = 25
     max_age_days: int = 0  # 0 = no limit
+    remote_only: set = field(default_factory=set)  # empty = no filter
     sort_mode: str = "smart"
     required_locations: list[str] = field(default_factory=list)
 
@@ -175,6 +176,7 @@ class Settings:
         settings.per_track = _env_int("JOBHUNT_PER_TRACK", settings.per_track)
         settings.min_score = _env_int("JOBHUNT_MIN_SCORE", settings.min_score)
         settings.max_age_days = _env_int("JOBHUNT_MAX_AGE_DAYS", settings.max_age_days)
+        settings.remote_only = {v.lower() for v in _env_list("JOBHUNT_REMOTE_ONLY")}
         settings.timeout = _env_int("JOBHUNT_TIMEOUT", settings.timeout)
         settings.max_workers = _env_int("JOBHUNT_MAX_WORKERS", settings.max_workers)
 
