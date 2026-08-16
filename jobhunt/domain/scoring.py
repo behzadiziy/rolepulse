@@ -55,6 +55,12 @@ def score(job: Job, recall: bool = False) -> tuple[str | None, int, list[str]]:
 
     best_track, best_score, best_hits = None, -999, []
     for name, config in TRACKS.items():
+        # Per-track negative title check: reject roles that are clearly
+        # wrong for this track (e.g. "React Native" for DevOps).
+        neg_title = config.get("negative_title", [])
+        if neg_title and any(term in title for term in neg_title):
+            continue
+
         core = config.get("core", [])
         if core:
             # Tracks flagged core_in_title require the core term in the title.
@@ -74,7 +80,22 @@ def score(job: Job, recall: bool = False) -> tuple[str | None, int, list[str]]:
         if raw == 0:
             continue
 
-        total = (raw + bonus) * config["priority"]
+        # Title-relevance penalty: if core_in_title is set but core matched
+        # only via a broad term like "automation" and no strong keyword
+        # appears in the title, heavily penalise the score.
+        if config.get("core_in_title") and not recall:
+            strong = list(config["keywords"].keys())[:6]  # top-weighted keywords
+            if not any(kw in title for kw in core + strong):
+                raw = raw // 3
+
+        # Require at least 2 keyword hits for body-only matches to avoid
+        # single-keyword false positives on broad terms. A single keyword
+        # in the title is a strong enough signal on its own.
+        has_title_hit = any(kw in title for kw in hits)
+        if len(hits) < 2 and raw < 15 and not has_title_hit:
+            continue
+
+        total = min((raw + bonus) * config["priority"], 100)
         if total > best_score:
             best_track, best_score, best_hits = name, total, hits
 
@@ -92,7 +113,7 @@ def decay(age_days: int) -> float:
 
 def effective_score(job: Job) -> float:
     """Keyword match quality decayed by age. Feeds the Rank column."""
-    return job.score * decay(job.age_days)
+    return min(job.score * decay(job.age_days), 100.0)
 
 
 def priority_score(job: Job) -> float:
