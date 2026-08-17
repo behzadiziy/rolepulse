@@ -24,14 +24,6 @@ class RemoteYeahSpider(scrapy.Spider):
         # Execution mode: "BACKFILL" / "FULL" for entire history; "HOURLY" / "DAILY" for incremental
         self.execution_mode = os.getenv("EXECUTION_MODE", "HOURLY").upper()
         
-        target_roles_str = os.getenv("TARGET_ROLES", "Magento, PHP, Laravel, DevOps, AI Automation")
-        roles = [r.strip().lower() for r in target_roles_str.split(",") if r.strip()]
-        
-        self.start_urls = []
-        for role in roles:
-            url_safe_role = role.replace(" ", "-").replace("+", "%2B")
-            self.start_urls.append(f"https://remoteyeah.com/remote-{url_safe_role}-jobs")
-
         # Load existing Job IDs from Google Sheets for incremental scraping
         self.existing_job_ids = set()
         if self.execution_mode not in ("BACKFILL", "FULL"):
@@ -43,6 +35,17 @@ class RemoteYeahSpider(scrapy.Spider):
                 self.logger.warning(f"Could not load existing Job IDs from Google Sheets: {e}")
         else:
             self.logger.info("Running in FULL/BACKFILL mode. The spider will crawl all pages.")
+
+    async def start(self):
+        target_roles_str = os.getenv("TARGET_ROLES", "Magento, PHP, Laravel, DevOps, AI Automation")
+        roles = [r.strip().lower() for r in target_roles_str.split(",") if r.strip()]
+        
+        self.logger.info(f"Starting requests for roles: {roles}")
+        for role in roles:
+            url_safe_role = role.replace(" ", "-").replace("+", "%2B")
+            url = f"https://remoteyeah.com/remote-{url_safe_role}-jobs"
+            self.logger.info(f"Yielding request for: {url}")
+            yield scrapy.Request(url, dont_filter=True, meta={"impersonate": "chrome120"})
 
     @classmethod
     def from_crawler(cls, crawler: Any, *args: Any, **kwargs: Any) -> "RemoteYeahSpider":
@@ -87,7 +90,7 @@ class RemoteYeahSpider(scrapy.Spider):
                     reached_existing_job = True
                     continue
                 
-                yield response.follow(full_url, callback=self.parse_job)
+                yield response.follow(full_url, callback=self.parse_job, meta={"impersonate": "chrome120"})
 
         # Pagination Logic: Only traverse next page if no previously saved jobs were encountered (or in FULL/BACKFILL mode)
         if not reached_existing_job or self.execution_mode in ("BACKFILL", "FULL"):
@@ -95,7 +98,7 @@ class RemoteYeahSpider(scrapy.Spider):
             if next_page:
                 next_page_url = response.urljoin(next_page)
                 if base_category in next_page_url and base_category != "/" and base_category != "":
-                    yield response.follow(next_page_url, callback=self.parse)
+                    yield response.follow(next_page_url, callback=self.parse, meta={"impersonate": "chrome120"})
 
     def parse_job(self, response: Response) -> Iterable[RemoteJobItem]:
         """Parses the specific Job Detail Page for accurate data."""
