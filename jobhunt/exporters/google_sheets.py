@@ -498,6 +498,24 @@ class GoogleSheetsSync:
             }}]},
         )
 
+    def delete_tab(self, tab_name: str) -> bool:
+        """Delete a tab by title."""
+        payload = self._request(
+            "GET", "", params={"fields": "sheets.properties"}
+        )
+        for s in payload.get("sheets", []):
+            props = s.get("properties", {})
+            if props.get("title", "").casefold() == tab_name.casefold():
+                sheet_id = props.get("sheetId")
+                if sheet_id is not None:
+                    self._request(
+                        "POST",
+                        ":batchUpdate",
+                        json={"requests": [{"deleteSheet": {"sheetId": sheet_id}}]},
+                    )
+                    return True
+        return False
+
     def _ensure_schema(self, status: SheetStatus) -> None:
         """Make the tab's header match COLUMNS, migrating existing rows.
 
@@ -686,9 +704,10 @@ def build_styling_requests(
     """Generate Google Sheets batchUpdate requests for professional visual styling.
 
     - Tab color accent & frozen top row
-    - Dark slate header with white bold text & vertical centering
-    - Font size 10 and CLIP wrap strategy for compact uniform rows
-    - Center-aligned metrics and dates
+    - Dark slate header with white bold text & vertical centering (11pt)
+    - High-contrast dark charcoal data text (11pt), middle vertically, CLIP wrap strategy
+    - Center-aligned metrics, dates, and status
+    - Interactive dropdown (data validation) for STATUS column
     - Alternating row colors (zebra striping)
     - Conditional formatting (APPLY TODAY highlight, STATUS color coding)
     - Column auto-resizing
@@ -710,7 +729,7 @@ def build_styling_requests(
         }
     })
 
-    # 2. Header Row Formatting (Dark Slate #1E293B, Bold White Text, Middle Vertically)
+    # 2. Header Row Formatting (Dark Slate #1E293B, Bold White Text, 11pt, Middle Vertically)
     requests.append({
         "repeatCell": {
             "range": {
@@ -725,7 +744,7 @@ def build_styling_requests(
                     "backgroundColor": {"red": 0.12, "green": 0.16, "blue": 0.23},
                     "textFormat": {
                         "foregroundColor": {"red": 1.0, "green": 1.0, "blue": 1.0},
-                        "fontSize": 10,
+                        "fontSize": 11,
                         "bold": True,
                     },
                     "verticalAlignment": "MIDDLE",
@@ -736,7 +755,7 @@ def build_styling_requests(
         }
     })
 
-    # 3. Data Rows Formatting (Font size 10, Middle Vertically, Wrap CLIP)
+    # 3. Data Rows Formatting (11pt, Dark Charcoal Text #0F172A, Middle Vertically, Wrap CLIP)
     requests.append({
         "repeatCell": {
             "range": {
@@ -747,12 +766,16 @@ def build_styling_requests(
             },
             "cell": {
                 "userEnteredFormat": {
-                    "textFormat": {"fontSize": 10},
+                    "textFormat": {
+                        "foregroundColor": {"red": 0.06, "green": 0.09, "blue": 0.16},
+                        "fontSize": 11,
+                        "bold": False,
+                    },
                     "verticalAlignment": "MIDDLE",
                     "wrapStrategy": "CLIP",
                 }
             },
-            "fields": "userEnteredFormat(textFormat.fontSize,verticalAlignment,wrapStrategy)",
+            "fields": "userEnteredFormat(textFormat(foregroundColor,fontSize,bold),verticalAlignment,wrapStrategy)",
         }
     })
 
@@ -776,7 +799,36 @@ def build_styling_requests(
                 }
             })
 
-    # 5. Alternating Row Colors (Zebra Striping)
+    # 5. Interactive Dropdown Data Validation for STATUS column
+    if "STATUS" in COLUMNS:
+        s_idx = COLUMNS.index("STATUS")
+        requests.append({
+            "setDataValidation": {
+                "range": {
+                    "sheetId": sheet_id,
+                    "startRowIndex": 1,
+                    "startColumnIndex": s_idx,
+                    "endColumnIndex": s_idx + 1,
+                },
+                "rule": {
+                    "condition": {
+                        "type": "ONE_OF_LIST",
+                        "values": [
+                            {"userEnteredValue": "Not started"},
+                            {"userEnteredValue": "Applied"},
+                            {"userEnteredValue": "Interview"},
+                            {"userEnteredValue": "Offer"},
+                            {"userEnteredValue": "Rejected"},
+                        ],
+                    },
+                    "inputMessage": "Select application status",
+                    "strict": False,
+                    "showCustomUi": True,
+                },
+            }
+        })
+
+    # 6. Alternating Row Colors (Zebra Striping)
     if not has_banding:
         requests.append({
             "addBanding": {
@@ -796,7 +848,7 @@ def build_styling_requests(
             }
         })
 
-    # 6. Conditional Formatting (Priority & STATUS columns)
+    # 7. Conditional Formatting (Priority & STATUS columns)
     if not has_rules:
         # Priority = "APPLY TODAY"
         if "Priority" in COLUMNS:
@@ -861,7 +913,7 @@ def build_styling_requests(
                     }
                 })
 
-    # 7. Auto-resize column widths
+    # 8. Auto-resize column widths
     requests.append({
         "autoResizeDimensions": {
             "dimensions": {
