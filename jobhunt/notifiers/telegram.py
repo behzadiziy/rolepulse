@@ -18,6 +18,7 @@ import requests
 
 from ..config import TelegramSettings
 from ..domain.scoring import effective_score
+from ..exporters.google_sheets import describe_multi
 from ..status import RunStatus
 
 API_BASE = "https://api.telegram.org/bot{token}/{method}"
@@ -138,8 +139,8 @@ class TelegramNotifier:
 
     @staticmethod
     def _headline(status: RunStatus) -> str:
-        sheet = status.sheet
-        if sheet and sheet.enabled and not sheet.ok:
+        sheets = status.sheets
+        if sheets and any(s.enabled and not s.ok for s in sheets):
             return f"🔴 <b>jobhunt — sheet update FAILED</b>"
         if not status.found_new:
             return "⚪️ <b>jobhunt — no new jobs today</b>"
@@ -148,22 +149,25 @@ class TelegramNotifier:
 
     @staticmethod
     def _sheet_lines(status: RunStatus) -> list[str]:
-        sheet = status.sheet
-        if sheet is None or not sheet.enabled:
-            reason = sheet.skipped_reason if sheet else "not configured"
+        sheets = status.sheets
+        if not sheets or not any(s.enabled for s in sheets):
+            reason = sheets[0].skipped_reason if sheets else "not configured"
             return [f"📄 Sheet: <i>not configured</i> — {html.escape(reason)}"]
 
-        if not sheet.ok:
-            return [f"📄 Sheet: <b>FAILED</b>\n<code>{html.escape(sheet.error)}</code>"]
+        enabled = [s for s in sheets if s.enabled]
+        failed = [s for s in enabled if not s.ok]
+        if failed:
+            return [f"📄 Sheet: <b>FAILED</b>\n<code>{html.escape(failed[0].error)}</code>"]
 
-        if sheet.appended == 0:
+        total = sum(s.appended for s in enabled)
+        if total == 0:
             line = "📄 Sheet: unchanged — nothing new to add"
         else:
-            plural = "s" if sheet.appended != 1 else ""
-            line = f"📄 Sheet: <b>updated</b> — {sheet.appended} row{plural} appended"
+            line = f"📄 Sheet: <b>updated</b> — {describe_multi(sheets)}"
 
-        if sheet.url:
-            line += f'\n<a href="{html.escape(sheet.url, quote=True)}">Open the sheet →</a>'
+        url = next((s.url for s in enabled if s.url), "")
+        if url:
+            line += f'\n<a href="{html.escape(url, quote=True)}">Open the sheet →</a>'
         return [line]
 
     @staticmethod

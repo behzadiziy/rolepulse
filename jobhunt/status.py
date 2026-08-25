@@ -23,7 +23,7 @@ class RunStatus:
     duplicate_count: int = 0
     source_ok: int = 0
     source_failed: list[str] = field(default_factory=list)
-    sheet: SheetStatus | None = None
+    sheets: list[SheetStatus] = field(default_factory=list)
     highlights: list[Job] = field(default_factory=list)
     by_track: dict[str, int] = field(default_factory=dict)
     duration_seconds: float = 0.0
@@ -35,12 +35,14 @@ class RunStatus:
     @property
     def healthy(self) -> bool:
         """Everything that was supposed to happen, happened."""
-        sheet_ok = self.sheet is None or not self.sheet.enabled or self.sheet.ok
-        return sheet_ok and not self.source_failed
+        sheets_ok = all(
+            not s.enabled or s.ok for s in self.sheets
+        ) if self.sheets else True
+        return sheets_ok and not self.source_failed
 
     @classmethod
-    def build(cls, new_jobs: list[Job], sheet: SheetStatus | None, **counts) -> "RunStatus":
-        status = cls(sheet=sheet, **counts)
+    def build(cls, new_jobs: list[Job], sheets: "list[SheetStatus] | None", **counts) -> "RunStatus":
+        status = cls(sheets=sheets or [], **counts)
         status.by_track = {
             track: sum(1 for j in new_jobs if j.track == track)
             for track in TRACK_ORDER

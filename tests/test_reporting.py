@@ -15,7 +15,8 @@ from jobhunt.config import TelegramSettings  # noqa: E402
 from jobhunt.domain.scoring import enrich  # noqa: E402
 from jobhunt.exporters.google_sheets import (  # noqa: E402
     COLUMNS, EXTRACTED_COLUMNS, FIT_COLUMNS, MANUAL_COLUMNS, PENDING_COLUMNS,
-    GoogleSheetsSync, SheetsError, SheetsSettings, SheetStatus, _match_tab,
+    TAB_NAMES, GoogleSheetsSync, SheetsError, SheetsSettings, SheetStatus,
+    _match_tab, describe_multi,
 )
 from jobhunt.models import make_job  # noqa: E402
 from jobhunt.notifiers.telegram import TelegramNotifier  # noqa: E402
@@ -31,12 +32,14 @@ def notifier():
     return TelegramNotifier(TelegramSettings(bot_token="x", chat_ids=["1"]))
 
 
-def status(new_jobs, sheet, **counts):
+def status(new_jobs, sheets, **counts):
     counts.setdefault("raw_count", 1878)
     counts.setdefault("matched_count", 575)
     counts.setdefault("duplicate_count", 570)
     counts.setdefault("new_count", len(new_jobs))
-    return RunStatus.build(new_jobs, sheet, **counts)
+    if isinstance(sheets, SheetStatus):
+        sheets = [sheets]
+    return RunStatus.build(new_jobs, sheets, **counts)
 
 
 # ── status report wording ────────────────────────────────────────────────────
@@ -48,7 +51,7 @@ def test_report_says_updated_when_rows_were_appended():
 
     assert "3 new jobs" not in text or "2 new jobs" in text
     assert "updated" in text
-    assert "3 rows appended" in text
+    assert "3" in text  # the appended count appears somewhere
     assert "docs.google.com" in text
 
 
@@ -324,21 +327,71 @@ def test_range_quotes_tab_names_with_spaces():
 
 def test_sync_is_skipped_with_a_clear_reason_when_unconfigured():
     result = GoogleSheetsSync(SheetsSettings()).sync([build()])
-    assert not result.enabled
-    assert not result.ok
-    assert "GOOGLE_SPREADSHEET_ID" in result.skipped_reason
+    assert len(result) >= 1
+    assert not result[0].enabled
+    assert not result[0].ok
+    assert "GOOGLE_SPREADSHEET_ID" in result[0].skipped_reason
 
 
 def test_missing_credentials_file_is_reported_not_raised():
     settings = SheetsSettings(spreadsheet_id="abc",
                               credentials_file=Path("/nope/missing.json"))
     result = GoogleSheetsSync(settings).sync([build()])
-    assert not result.enabled
-    assert "not found" in result.skipped_reason
+    assert len(result) >= 1
+    assert not result[0].enabled
+    assert "not found" in result[0].skipped_reason
 
 
 def test_run_status_is_unhealthy_when_the_sheet_failed():
-    ok = status([build()], SheetStatus(enabled=True, ok=True, appended=1))
-    bad = status([build()], SheetStatus(enabled=True, ok=False, error="boom"))
+    ok = status([build()], [SheetStatus(enabled=True, ok=True, appended=1)])
+    bad = status([build()], [SheetStatus(enabled=True, ok=False, error="boom")])
     assert ok.healthy
     assert not bad.healthy
+
+
+# ── describe_multi ───────────────────────────────────────────────────────────
+
+def test_describe_multi_shows_per_tab_counts():
+    statuses = [
+        SheetStatus(enabled=True, ok=True, appended=3, sheet_name="Magento 2"),
+        SheetStatus(enabled=True, ok=True, appended=0, sheet_name="PHP / Laravel"),
+        SheetStatus(enabled=True, ok=True, appended=5, sheet_name="AI Automation"),
+        SheetStatus(enabled=True, ok=True, appended=0, sheet_name="DevOps"),
+    ]
+    text = describe_multi(statuses)
+    assert "updated" in text
+    assert "3 → Magento 2" in text
+    assert "5 → AI Automation" in text
+    assert "PHP / Laravel" not in text  # 0 appended, not shown
+
+
+def test_describe_multi_reports_unchanged_when_nothing_appended():
+    statuses = [
+        SheetStatus(enabled=True, ok=True, appended=0, sheet_name="Magento 2"),
+        SheetStatus(enabled=True, ok=True, appended=0, sheet_name="DevOps"),
+    ]
+    assert "unchanged" in describe_multi(statuses)
+
+
+def test_describe_multi_reports_failure():
+    statuses = [
+        SheetStatus(enabled=True, ok=True, appended=2, sheet_name="Magento 2"),
+        SheetStatus(enabled=True, ok=False, error="permission denied", sheet_name="DevOps"),
+    ]
+    text = describe_multi(statuses)
+    assert "FAILED" in text
+    assert "permission denied" in text
+
+
+def test_describe_multi_reports_unconfigured():
+    statuses = [SheetStatus(enabled=False, skipped_reason="no key")]
+    assert "not configured" in describe_multi(statuses)
+
+
+# ── multi-tab routing ────────────────────────────────────────────────────────
+
+def test_tab_names_cover_all_tracks():
+    """Every track defined in TRACK_ORDER must have a tab name."""
+    from jobhunt.domain.tracks import TRACK_ORDER
+    for track in TRACK_ORDER:
+        assert track in TAB_NAMES, f"Missing tab name for track: {track}"

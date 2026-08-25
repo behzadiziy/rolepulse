@@ -155,7 +155,7 @@ def cmd_run(settings: Settings, args: argparse.Namespace) -> int:
     )
     print(pipeline.format_console(result, settings))
 
-    if result.sheet and result.sheet.enabled and not result.sheet.ok:
+    if any(s.enabled and not s.ok for s in result.sheets):
         return 1
     if result.notification and result.notification.failed:
         return 1
@@ -199,31 +199,39 @@ def cmd_sheets(settings: Settings, _args: argparse.Namespace) -> int:
         return 1
 
     print(f"Spreadsheet : {settings.sheets.spreadsheet_id}")
-    print(f"Tab         : {settings.sheets.sheet_name}")
     print(f"Credentials : {settings.sheets.credentials_file}")
     email = sync.service_account_email()
     if email:
         print(f"Service acct: {email}")
 
-    status = sync.check()
-    if not status.ok:
-        print(f"\nAccess: FAILED — {status.error}")
-        # Only suggest sharing when it's actually a permission problem;
-        # on other errors it just sends you down the wrong path.
-        if email and "permission" in status.error.lower():
+    statuses = sync.check()
+    failed = [s for s in statuses if s.enabled and not s.ok]
+
+    if failed:
+        print(f"\nAccess: FAILED — {failed[0].error}")
+        if email and "permission" in failed[0].error.lower():
             print(f"\nShare the sheet with {email} as an Editor.")
         return 1
 
-    print(f"\nAccess: OK — '{status.spreadsheet_title}'")
-    if status.created_tab:
-        print(f"  Created tab '{status.sheet_name}'.")
-    if status.backup_path:
-        print(f"  Backed up the sheet as it was to {status.backup_path}")
-    if status.migrated_rows:
-        print(f"  Migrated {status.migrated_rows} rows onto the current columns.")
-    if status.wrote_header:
-        print("  Wrote the header row.")
-    print(f"  {status.url}")
+    # If none were enabled, it's an unconfigured state.
+    if not any(s.enabled for s in statuses):
+        reason = statuses[0].skipped_reason if statuses else "unknown"
+        print(f"\nAccess: FAILED — {reason}")
+        return 1
+
+    enabled = [s for s in statuses if s.enabled]
+    print(f"\nAccess: OK — '{enabled[0].spreadsheet_title}'")
+    for s in enabled:
+        print(f"\n  Tab: {s.sheet_name}")
+        if s.created_tab:
+            print(f"    Created tab '{s.sheet_name}'.")
+        if s.backup_path:
+            print(f"    Backed up the sheet as it was to {s.backup_path}")
+        if s.migrated_rows:
+            print(f"    Migrated {s.migrated_rows} rows onto the current columns.")
+        if s.wrote_header:
+            print("    Wrote the header row.")
+    print(f"\n  {enabled[0].url}")
     return 0
 
 
@@ -799,12 +807,19 @@ def cmd_doctor(settings: Settings, _args: argparse.Namespace) -> int:
         failures += 1
     else:
         sync = GoogleSheetsSync(settings.sheets)
-        status = sync.check()
-        if status.ok:
-            print(f"  access  OK — '{status.spreadsheet_title}' / tab '{status.sheet_name}'")
-        else:
-            print(f"  access  FAILED — {status.error}")
+        statuses = sync.check()
+        failed = [s for s in statuses if s.enabled and not s.ok]
+        enabled = [s for s in statuses if s.enabled and s.ok]
+        if failed:
+            print(f"  access  FAILED — {failed[0].error}")
             print(f"  share the sheet with {sync.service_account_email()} as Editor")
+            failures += 1
+        elif enabled:
+            tabs = ", ".join(s.sheet_name for s in enabled)
+            print(f"  access  OK — '{enabled[0].spreadsheet_title}' / tabs: {tabs}")
+        else:
+            reason = statuses[0].skipped_reason if statuses else "unknown"
+            print(f"  not configured — {reason}")
             failures += 1
 
     print("\n── Database " + "─" * 49)

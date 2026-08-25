@@ -16,7 +16,7 @@ from .domain import filters
 from .domain.scoring import dedupe, enrich, priority_score, sort_jobs
 from .domain.tracks import TRACK_ORDER
 from .exporters import export_all
-from .exporters.google_sheets import GoogleSheetsSync, SheetStatus
+from .exporters.google_sheets import GoogleSheetsSync, SheetStatus, describe_multi
 from .llm import LlmEnricher, LlmRunStatus
 from .llm.cv import load_cv_set
 from .models import Job
@@ -53,7 +53,7 @@ class RunResult:
     reported: list[Job] = field(default_factory=list)
     source_stats: list[SourceStat] = field(default_factory=list)
     artifacts: dict[str, Path] = field(default_factory=dict)
-    sheet: SheetStatus | None = None
+    sheets: list[SheetStatus] = field(default_factory=list)
     notification: NotificationReport | None = None
     status: RunStatus | None = None
     duration_seconds: float = 0.0
@@ -283,13 +283,13 @@ def run(
             # The sheet is the deliverable now, so it is written before the
             # notification — the message reports what actually happened to it.
             if sync_sheet:
-                result.sheet = GoogleSheetsSync(settings.sheets).sync(result.reported)
-                log.info("Sheet: %s", result.sheet.describe())
+                result.sheets = GoogleSheetsSync(settings.sheets).sync(result.reported)
+                log.info("Sheet: %s", describe_multi(result.sheets))
 
             result.duration_seconds = time.monotonic() - started
             result.status = RunStatus.build(
                 result.reported,
-                result.sheet,
+                result.sheets,
                 raw_count=result.raw_count,
                 matched_count=result.matched_count,
                 new_count=len(result.reported),
@@ -404,10 +404,11 @@ def format_console(result: RunResult, settings: Settings, per_track_preview: int
     if not result.reported:
         lines.append("Nothing new. Freshness is the whole game — run again tomorrow.")
 
-    if result.sheet:
-        lines.append(f"Sheet: {result.sheet.describe()}")
-        if result.sheet.url and result.sheet.enabled:
-            lines.append(f"       {result.sheet.url}")
+    if result.sheets:
+        lines.append(f"Sheet: {describe_multi(result.sheets)}")
+        enabled = [s for s in result.sheets if s.enabled]
+        if enabled and enabled[0].url:
+            lines.append(f"       {enabled[0].url}")
 
     if result.notification:
         note = result.notification
