@@ -323,6 +323,11 @@ def test_range_quotes_tab_names_with_spaces():
     assert sync._range("A1").startswith("%27Job%20Board%202026%27")
 
 
+def test_range_quotes_tab_names_with_slashes():
+    sync = GoogleSheetsSync(SheetsSettings(sheet_name="PHP / Laravel"))
+    assert "%2F" in sync._range("A1")
+
+
 # ── configuration guards ─────────────────────────────────────────────────────
 
 def test_sync_is_skipped_with_a_clear_reason_when_unconfigured():

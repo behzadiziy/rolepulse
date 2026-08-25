@@ -501,7 +501,7 @@ class GoogleSheetsSync:
         # notation, and an embedded quote is escaped by doubling it.
         if not tab.replace("_", "").isalnum():
             tab = "'" + tab.replace("'", "''") + "'"
-        return quote(f"{tab}!{cells}")
+        return quote(f"{tab}!{cells}", safe="")
 
     @staticmethod
     def _row(job: Job) -> list:
