@@ -64,9 +64,11 @@ def build_parser() -> argparse.ArgumentParser:
     notify.add_argument("--send-csv", action="store_true",
                         help="manually attach output/jobs.csv (not part of the daily run)")
 
-    sheets = sub.add_parser("sheets", help="Google Sheet diagnostics")
+    sheets = sub.add_parser("sheets", help="Google Sheet diagnostics and styling")
     sheets.add_argument("--check", action="store_true",
                         help="verify access and create the tab/header if needed")
+    sheets.add_argument("--style", action="store_true",
+                        help="apply visual formatting, tab colors, and styling across all tabs")
 
     sub.add_parser("doctor", help="check the environment and every integration")
 
@@ -190,7 +192,7 @@ def cmd_notify(settings: Settings, args: argparse.Namespace) -> int:
     return 0 if report.ok else 1
 
 
-def cmd_sheets(settings: Settings, _args: argparse.Namespace) -> int:
+def cmd_sheets(settings: Settings, args: argparse.Namespace) -> int:
     sync = GoogleSheetsSync(settings.sheets)
 
     if not settings.sheets.configured:
@@ -203,6 +205,20 @@ def cmd_sheets(settings: Settings, _args: argparse.Namespace) -> int:
     email = sync.service_account_email()
     if email:
         print(f"Service acct: {email}")
+
+    if getattr(args, "style", False):
+        print("\nApplying visual styling and themes across all tabs...")
+        try:
+            styled = sync.apply_styles()
+            if styled:
+                print(f"Successfully styled {len(styled)} tab(s): {', '.join(styled.keys())}")
+                print(f"  {sync.spreadsheet_url()}")
+                return 0
+            print("No tabs found to style.")
+            return 1
+        except Exception as exc:  # noqa: BLE001
+            print(f"Failed to style sheets: {exc}")
+            return 1
 
     statuses = sync.check()
     failed = [s for s in statuses if s.enabled and not s.ok]

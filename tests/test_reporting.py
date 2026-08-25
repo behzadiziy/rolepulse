@@ -15,8 +15,8 @@ from jobhunt.config import TelegramSettings  # noqa: E402
 from jobhunt.domain.scoring import enrich  # noqa: E402
 from jobhunt.exporters.google_sheets import (  # noqa: E402
     COLUMNS, EXTRACTED_COLUMNS, FIT_COLUMNS, MANUAL_COLUMNS, PENDING_COLUMNS,
-    TAB_NAMES, GoogleSheetsSync, SheetsError, SheetsSettings, SheetStatus,
-    _match_tab, describe_multi,
+    TAB_NAMES, TAB_COLORS, GoogleSheetsSync, SheetsError, SheetsSettings, SheetStatus,
+    _match_tab, describe_multi, build_styling_requests,
 )
 from jobhunt.models import make_job  # noqa: E402
 from jobhunt.notifiers.telegram import TelegramNotifier  # noqa: E402
@@ -400,3 +400,40 @@ def test_tab_names_cover_all_tracks():
     from jobhunt.domain.tracks import TRACK_ORDER
     for track in TRACK_ORDER:
         assert track in TAB_NAMES, f"Missing tab name for track: {track}"
+
+
+# ── styling & theming ────────────────────────────────────────────────────────
+
+def test_build_styling_requests_includes_header_and_tab_colors():
+    requests = build_styling_requests(sheet_id=123, tab_name="Magento 2")
+    assert len(requests) > 0
+
+    # Verify tab color was set
+    prop_updates = [r for r in requests if "updateSheetProperties" in r]
+    assert len(prop_updates) == 1
+    props = prop_updates[0]["updateSheetProperties"]["properties"]
+    assert props["sheetId"] == 123
+    assert props["tabColorStyle"]["rgbColor"] == TAB_COLORS["Magento 2"]
+    assert props["gridProperties"]["frozenRowCount"] == 1
+
+    # Verify header formatting
+    repeat_cells = [r for r in requests if "repeatCell" in r]
+    assert len(repeat_cells) >= 2  # header + data rows + centered columns
+    header_format = repeat_cells[0]["repeatCell"]["cell"]["userEnteredFormat"]
+    assert header_format["textFormat"]["bold"] is True
+    assert header_format["backgroundColor"]["red"] == 0.12
+
+    # Verify zebra banding added when has_banding=False
+    bandings = [r for r in requests if "addBanding" in r]
+    assert len(bandings) == 1
+
+    # Verify auto resize columns
+    resizes = [r for r in requests if "autoResizeDimensions" in r]
+    assert len(resizes) == 1
+
+
+def test_build_styling_requests_skips_banding_if_already_present():
+    requests = build_styling_requests(sheet_id=456, tab_name="DevOps", has_banding=True, has_rules=True)
+    assert not any("addBanding" in r for r in requests)
+    assert not any("addConditionalFormatRule" in r for r in requests)
+

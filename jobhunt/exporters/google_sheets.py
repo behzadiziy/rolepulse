@@ -81,6 +81,22 @@ TAB_NAMES: dict[str, str] = {
     "DevOps": "DevOps",
 }
 
+# Accent colors for sheet tabs in Google Sheets RGB format (0.0 to 1.0)
+TAB_COLORS: dict[str, dict[str, float]] = {
+    "Magento 2": {"red": 0.95, "green": 0.39, "blue": 0.13},       # Magento Orange (#F26322)
+    "PHP / Laravel": {"red": 0.39, "green": 0.40, "blue": 0.95},   # Indigo (#6366F1)
+    "AI Automation": {"red": 0.06, "green": 0.73, "blue": 0.51},   # Emerald Green (#10B981)
+    "DevOps": {"red": 0.01, "green": 0.52, "blue": 0.78},          # Sky Blue (#0284C7)
+    "Jobs (archived)": {"red": 0.58, "green": 0.64, "blue": 0.72}, # Slate Gray (#94A3B8)
+    "jobs (archived)": {"red": 0.58, "green": 0.64, "blue": 0.72},
+}
+
+# Columns that look cleaner with centered alignment
+CENTER_COLUMNS: set[str] = {
+    "Date added", "Posted date", "Date accuracy", "Age at add", "Priority",
+    "Track", "Rank", "Fit score", "STATUS", "Date applied", "Follow-up sent",
+}
+
 
 @dataclass
 class SheetStatus:
@@ -283,6 +299,9 @@ class GoogleSheetsSync:
             if jobs:
                 status.appended = self._append(jobs)
 
+            if status.created_tab or status.wrote_header:
+                self._style_tab(self._tab)
+
             status.ok = True
         except Exception as exc:  # noqa: BLE001 - surfaced in the status report
             status.ok = False
@@ -385,14 +404,76 @@ class GoogleSheetsSync:
 
     def _create_tab(self, tab_name: str | None = None) -> None:
         name = tab_name or self.settings.sheet_name
+        props: dict = {
+            "title": name,
+            "gridProperties": {"frozenRowCount": 1},
+        }
+        if name in TAB_COLORS:
+            props["tabColorStyle"] = {"rgbColor": TAB_COLORS[name]}
         self._request(
             "POST",
             ":batchUpdate",
-            json={"requests": [{"addSheet": {"properties": {
-                "title": name,
-                "gridProperties": {"frozenRowCount": 1},
-            }}}]},
+            json={"requests": [{"addSheet": {"properties": props}}]},
         )
+
+    def apply_styles(self) -> dict[str, bool]:
+        """Apply visual styling, tab colors, banding, and formatting across all tabs."""
+        if not self.settings.configured:
+            return {}
+
+        payload = self._request(
+            "GET", "", params={"fields": "sheets(properties(sheetId,title),bandedRanges,conditionalFormats)"}
+        )
+
+        all_requests: list[dict] = []
+        styled_tabs: dict[str, bool] = {}
+
+        for s in payload.get("sheets", []):
+            props = s.get("properties", {})
+            title = props.get("title", "")
+            sheet_id = props.get("sheetId")
+            if sheet_id is None:
+                continue
+
+            has_banding = bool(s.get("bandedRanges"))
+            has_rules = bool(s.get("conditionalFormats"))
+
+            reqs = build_styling_requests(
+                sheet_id=sheet_id,
+                tab_name=title,
+                has_banding=has_banding,
+                has_rules=has_rules,
+            )
+            all_requests.extend(reqs)
+            styled_tabs[title] = True
+
+        if all_requests:
+            self._request("POST", ":batchUpdate", json={"requests": all_requests})
+
+        return styled_tabs
+
+    def _style_tab(self, tab_name: str) -> None:
+        """Apply styling to a single tab by name."""
+        try:
+            payload = self._request(
+                "GET", "", params={"fields": "sheets(properties(sheetId,title),bandedRanges,conditionalFormats)"}
+            )
+            for s in payload.get("sheets", []):
+                props = s.get("properties", {})
+                if props.get("title") == tab_name:
+                    sheet_id = props.get("sheetId")
+                    if sheet_id is not None:
+                        reqs = build_styling_requests(
+                            sheet_id=sheet_id,
+                            tab_name=tab_name,
+                            has_banding=bool(s.get("bandedRanges")),
+                            has_rules=bool(s.get("conditionalFormats")),
+                        )
+                        if reqs:
+                            self._request("POST", ":batchUpdate", json={"requests": reqs})
+                    break
+        except Exception:  # noqa: BLE001 - non-critical enhancement
+            pass
 
     def _rename_tab(self, old_name: str, new_name: str) -> None:
         """Rename a tab. Used to archive the legacy single tab after migration."""
@@ -594,3 +675,203 @@ def _describe(exc: Exception) -> str:
     if isinstance(exc, SheetsError):
         return str(exc)
     return f"{type(exc).__name__}: {str(exc)[:160]}"
+
+
+def build_styling_requests(
+    sheet_id: int,
+    tab_name: str,
+    has_banding: bool = False,
+    has_rules: bool = False,
+) -> list[dict]:
+    """Generate Google Sheets batchUpdate requests for professional visual styling.
+
+    - Tab color accent & frozen top row
+    - Dark slate header with white bold text & vertical centering
+    - Font size 10 and CLIP wrap strategy for compact uniform rows
+    - Center-aligned metrics and dates
+    - Alternating row colors (zebra striping)
+    - Conditional formatting (APPLY TODAY highlight, STATUS color coding)
+    - Column auto-resizing
+    """
+    requests: list[dict] = []
+    num_cols = len(COLUMNS)
+
+    # 1. Tab Color & Frozen Header Row
+    props: dict = {"sheetId": sheet_id, "gridProperties": {"frozenRowCount": 1}}
+    fields = "gridProperties.frozenRowCount"
+    if tab_name in TAB_COLORS:
+        props["tabColorStyle"] = {"rgbColor": TAB_COLORS[tab_name]}
+        fields += ",tabColorStyle"
+
+    requests.append({
+        "updateSheetProperties": {
+            "properties": props,
+            "fields": fields,
+        }
+    })
+
+    # 2. Header Row Formatting (Dark Slate #1E293B, Bold White Text, Middle Vertically)
+    requests.append({
+        "repeatCell": {
+            "range": {
+                "sheetId": sheet_id,
+                "startRowIndex": 0,
+                "endRowIndex": 1,
+                "startColumnIndex": 0,
+                "endColumnIndex": num_cols,
+            },
+            "cell": {
+                "userEnteredFormat": {
+                    "backgroundColor": {"red": 0.12, "green": 0.16, "blue": 0.23},
+                    "textFormat": {
+                        "foregroundColor": {"red": 1.0, "green": 1.0, "blue": 1.0},
+                        "fontSize": 10,
+                        "bold": True,
+                    },
+                    "verticalAlignment": "MIDDLE",
+                    "wrapStrategy": "CLIP",
+                }
+            },
+            "fields": "userEnteredFormat(backgroundColor,textFormat,verticalAlignment,wrapStrategy)",
+        }
+    })
+
+    # 3. Data Rows Formatting (Font size 10, Middle Vertically, Wrap CLIP)
+    requests.append({
+        "repeatCell": {
+            "range": {
+                "sheetId": sheet_id,
+                "startRowIndex": 1,
+                "startColumnIndex": 0,
+                "endColumnIndex": num_cols,
+            },
+            "cell": {
+                "userEnteredFormat": {
+                    "textFormat": {"fontSize": 10},
+                    "verticalAlignment": "MIDDLE",
+                    "wrapStrategy": "CLIP",
+                }
+            },
+            "fields": "userEnteredFormat(textFormat.fontSize,verticalAlignment,wrapStrategy)",
+        }
+    })
+
+    # 4. Center-align specific columns across all data rows and headers
+    for idx, col in enumerate(COLUMNS):
+        if col in CENTER_COLUMNS:
+            requests.append({
+                "repeatCell": {
+                    "range": {
+                        "sheetId": sheet_id,
+                        "startRowIndex": 0,
+                        "startColumnIndex": idx,
+                        "endColumnIndex": idx + 1,
+                    },
+                    "cell": {
+                        "userEnteredFormat": {
+                            "horizontalAlignment": "CENTER",
+                        }
+                    },
+                    "fields": "userEnteredFormat.horizontalAlignment",
+                }
+            })
+
+    # 5. Alternating Row Colors (Zebra Striping)
+    if not has_banding:
+        requests.append({
+            "addBanding": {
+                "bandedRange": {
+                    "range": {
+                        "sheetId": sheet_id,
+                        "startRowIndex": 0,
+                        "startColumnIndex": 0,
+                        "endColumnIndex": num_cols,
+                    },
+                    "rowProperties": {
+                        "headerColor": {"red": 0.12, "green": 0.16, "blue": 0.23},
+                        "firstBandColor": {"red": 1.0, "green": 1.0, "blue": 1.0},
+                        "secondBandColor": {"red": 0.96, "green": 0.97, "blue": 0.99},
+                    },
+                }
+            }
+        })
+
+    # 6. Conditional Formatting (Priority & STATUS columns)
+    if not has_rules:
+        # Priority = "APPLY TODAY"
+        if "Priority" in COLUMNS:
+            p_idx = COLUMNS.index("Priority")
+            requests.append({
+                "addConditionalFormatRule": {
+                    "rule": {
+                        "ranges": [{
+                            "sheetId": sheet_id,
+                            "startRowIndex": 1,
+                            "startColumnIndex": p_idx,
+                            "endColumnIndex": p_idx + 1,
+                        }],
+                        "booleanRule": {
+                            "condition": {
+                                "type": "TEXT_EQ",
+                                "values": [{"userEnteredValue": "APPLY TODAY"}],
+                            },
+                            "format": {
+                                "backgroundColor": {"red": 0.99, "green": 0.89, "blue": 0.89},
+                                "textFormat": {
+                                    "foregroundColor": {"red": 0.60, "green": 0.11, "blue": 0.11},
+                                    "bold": True,
+                                },
+                            },
+                        },
+                    },
+                    "index": 0,
+                }
+            })
+
+        # STATUS column rules
+        if "STATUS" in COLUMNS:
+            s_idx = COLUMNS.index("STATUS")
+            status_styles = [
+                ("Applied", {"red": 0.86, "green": 0.92, "blue": 0.99}, {"red": 0.12, "green": 0.25, "blue": 0.69}, True),
+                ("Interview", {"red": 0.99, "green": 0.95, "blue": 0.78}, {"red": 0.57, "green": 0.25, "blue": 0.05}, True),
+                ("Offer", {"red": 0.82, "green": 0.98, "blue": 0.90}, {"red": 0.02, "green": 0.37, "blue": 0.27}, True),
+                ("Rejected", {"red": 0.95, "green": 0.96, "blue": 0.96}, {"red": 0.42, "green": 0.45, "blue": 0.50}, False),
+            ]
+            for val, bg, fg, bold in status_styles:
+                requests.append({
+                    "addConditionalFormatRule": {
+                        "rule": {
+                            "ranges": [{
+                                "sheetId": sheet_id,
+                                "startRowIndex": 1,
+                                "startColumnIndex": s_idx,
+                                "endColumnIndex": s_idx + 1,
+                            }],
+                            "booleanRule": {
+                                "condition": {
+                                    "type": "TEXT_EQ",
+                                    "values": [{"userEnteredValue": val}],
+                                },
+                                "format": {
+                                    "backgroundColor": bg,
+                                    "textFormat": {"foregroundColor": fg, "bold": bold},
+                                },
+                            },
+                        },
+                    }
+                })
+
+    # 7. Auto-resize column widths
+    requests.append({
+        "autoResizeDimensions": {
+            "dimensions": {
+                "sheetId": sheet_id,
+                "dimension": "COLUMNS",
+                "startIndex": 0,
+                "endIndex": num_cols,
+            }
+        }
+    })
+
+    return requests
+
