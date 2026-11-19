@@ -46,6 +46,18 @@ The rules live in `remoteyeah/filters.py` and are covered by `tests/test_filters
 
 `Archive` and `Excluded` are created automatically on the first sync (or by `setup_sheets.py`).
 
+### Deleting old jobs automatically
+
+By default, jobs older than 30 days are **moved** to `Archive`. To **delete** them on every run instead, set in `.env`:
+
+```ini
+OLD_JOBS_ACTION=delete
+DELETE_APPLIED=0              # 1 = also delete old jobs marked "Applied"
+DELETED_JOBS_LOG=deleted_jobs.csv
+```
+
+Each run then deletes jobs posted more than 30 days ago from every tab (job tabs, `Archive`, `Excluded`). Every deleted row is first appended to `deleted_jobs.csv` on the server, so it can be recovered. Older duplicate copies are still moved to `Archive`, and deleted there once they are 30 days old.
+
 ---
 
 ## 📁 Project Structure

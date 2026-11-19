@@ -37,3 +37,6 @@ samples/
 
 # Dry-run sync reports
 sync_report/
+
+# Backup of rows deleted by OLD_JOBS_ACTION=delete
+deleted_jobs.csv

@@ -45,6 +45,53 @@ COL = {name: i for i, name in enumerate(CATEGORY_HEADERS)}
 PROTECTED_STATUSES = {"applied"}
 DEFAULT_STATUS = "Not Applied"
 
+# What to do with jobs older than MAX_AGE_DAYS:
+#   OLD_JOBS_ACTION=archive (default) - move them to the Archive tab (Applied rows stay put)
+#   OLD_JOBS_ACTION=delete            - delete them from every tab; each deleted row is first
+#                                       appended to DELETED_JOBS_LOG (CSV) as a backup.
+#   DELETE_APPLIED=1                  - in delete mode, also delete old rows marked "Applied".
+DELETED_JOBS_LOG_DEFAULT = "deleted_jobs.csv"
+
+# Per tab: (posted_date column, fallback date column, status column or None), 0-based.
+CLEANUP_COLUMNS = {
+    **{tab: (3, 7, 8) for tab in CATEGORY_TABS},
+    ARCHIVE_TAB: (3, 7, 8),
+    EXCLUDED_TAB: (3, 8, None),
+}
+
+
+def env_flag(name: str, default: bool = False) -> bool:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.split("#")[0].strip().lower() in ("1", "true", "yes", "on")
+
+
+def select_old_rows(
+    values: List[List[Any]],
+    columns: Tuple[int, int, Optional[int]],
+    today: date,
+    max_age_days: int = MAX_AGE_DAYS,
+    delete_applied: bool = False,
+) -> List[Tuple[int, List[Any]]]:
+    """Rows (1-based row number, values) whose posted date (or fallback date) is too old.
+
+    Rows with no readable date are kept. "Applied" rows are kept unless delete_applied is set.
+    """
+    posted_col, fallback_col, status_col = columns
+    selected = []
+    for row_number, row in enumerate(values[1:], start=2):
+        if not row or not str(row[0]).strip():
+            continue
+        cell = lambda i: row[i] if i is not None and i < len(row) else ""  # noqa: E731
+        when = parse_sheet_date(cell(posted_col)) or parse_sheet_date(cell(fallback_col))
+        if when is None or (today - when).days <= max_age_days:
+            continue
+        if status_col is not None and is_protected(cell(status_col)) and not delete_applied:
+            continue
+        selected.append((row_number, list(row)))
+    return selected
+
 # Reads posted_date from its own row, so it stays correct when rows are moved, sorted or archived.
 AGE_FORMULA = (
     '=IF(INDEX($D:$D,ROW())="","",'
@@ -160,7 +207,13 @@ def _reason_kind(reason: str) -> str:
 # --------------------------------------------------------------------------------------------
 
 
-def plan_sync(state: SheetState, staged_jobs: Sequence[Job], today: date, max_age_days: int = MAX_AGE_DAYS) -> SyncPlan:
+def plan_sync(
+    state: SheetState,
+    staged_jobs: Sequence[Job],
+    today: date,
+    max_age_days: int = MAX_AGE_DAYS,
+    archive_old: bool = True,
+) -> SyncPlan:
     plan = SyncPlan()
 
     # ---- A. Existing rows: archive stale rows and older duplicates (never "Applied") ----------
@@ -170,7 +223,7 @@ def plan_sync(state: SheetState, staged_jobs: Sequence[Job], today: date, max_ag
 
         for row in rows:
             posted = row.posted
-            if not row.protected and posted and (today - posted).days > max_age_days:
+            if archive_old and not row.protected and posted and (today - posted).days > max_age_days:
                 reasons[row.row_number].append(f"Older than {max_age_days} days (posted {posted.isoformat()})")
 
         groups: Dict[str, List[SheetRow]] = defaultdict(list)
@@ -486,6 +539,51 @@ class SyncManager:
         ]
         ws.spreadsheet.batch_update({"requests": requests_body})
 
+    def delete_old_rows(
+        self,
+        spreadsheet: Any,
+        today: date,
+        dry_run: bool,
+        delete_applied: bool,
+        log_path: str,
+        max_age_days: int = MAX_AGE_DAYS,
+    ) -> Dict[str, List[int]]:
+        """Delete rows older than max_age_days from every tab. Returns {tab: [row numbers]} planned/deleted.
+
+        Each row is appended to the CSV at log_path before it is deleted, and a tab is skipped
+        if it changed between reading and deleting.
+        """
+        deleted: Dict[str, List[int]] = {}
+        for tab, columns in CLEANUP_COLUMNS.items():
+            try:
+                ws = spreadsheet.worksheet(tab)
+            except gspread.exceptions.WorksheetNotFound:
+                continue
+            values = ws.get_all_values(value_render_option="FORMULA", date_time_render_option="FORMATTED_STRING")
+            targets = select_old_rows(values, columns, today, max_age_days, delete_applied)
+            if not targets:
+                continue
+            if dry_run:
+                deleted[tab] = [n for n, _ in targets]
+                continue
+
+            new_file = not os.path.exists(log_path)
+            with open(log_path, "a", newline="", encoding="utf-8") as fh:
+                writer = csv.writer(fh)
+                if new_file:
+                    writer.writerow(["deleted_on", "tab", "row_number", "values..."])
+                for row_number, row in targets:
+                    writer.writerow([today.isoformat(), tab, row_number] + row)
+
+            col_a = ws.col_values(1)
+            if any(n - 1 >= len(col_a) or str(col_a[n - 1]).strip() != str(row[0]).strip() for n, row in targets):
+                print(f"WARNING: '{tab}' changed while cleaning up; skipped deleting old rows this run.")
+                continue
+            self._delete_rows(ws, [n for n, _ in targets])
+            deleted[tab] = [n for n, _ in targets]
+            print(f"Deleted {len(targets)} row(s) older than {max_age_days} days from '{tab}' (backup: {log_path}).")
+        return deleted
+
     def apply_plan(self, plan: SyncPlan, worksheets: Dict[str, Any], today: date) -> Dict[str, int]:
         result = Counter()
 
@@ -547,8 +645,27 @@ class SyncManager:
         spreadsheet = self._open()  # raises on failure, so the caller keeps the staging DB
         today = utc_now().date()
 
+        delete_mode = os.getenv("OLD_JOBS_ACTION", "archive").split("#")[0].strip().lower() == "delete"
+        deleted: Dict[str, List[int]] = {}
+        if delete_mode:
+            deleted = self.delete_old_rows(
+                spreadsheet,
+                today,
+                dry_run=dry_run,
+                delete_applied=env_flag("DELETE_APPLIED"),
+                log_path=os.getenv("DELETED_JOBS_LOG", DELETED_JOBS_LOG_DEFAULT),
+            )
+            prefix = "[DRY RUN] would delete" if dry_run else "Deleted"
+            print(f"{prefix} {sum(len(v) for v in deleted.values())} row(s) older than {MAX_AGE_DAYS} days: "
+                  f"{ {tab: len(rows) for tab, rows in deleted.items()} }")
+
         state, worksheets = self.read_state(spreadsheet, create_missing=not dry_run)
-        plan = plan_sync(state, jobs, today)
+        if dry_run and deleted:
+            # Nothing was deleted for real; leave those rows out so the plan matches a real run.
+            for tab, rows in state.tabs.items():
+                gone = set(deleted.get(tab, []))
+                state.tabs[tab] = [r for r in rows if r.row_number not in gone]
+        plan = plan_sync(state, jobs, today, archive_old=not delete_mode)
         print_summary(plan, dry_run)
 
         if dry_run:
@@ -557,6 +674,7 @@ class SyncManager:
             return plan
 
         result = self.apply_plan(plan, worksheets, today)
+        result["deleted_old"] = sum(len(v) for v in deleted.values())
         print(f"Sync result: {result}")
         self._send_telegram_alert(result, plan)
         return plan
@@ -575,6 +693,7 @@ class SyncManager:
             f"✅ *New jobs:* {unique_new}\n"
             f"🔁 *Refreshed duplicates:* {result.get('updated', 0)}\n"
             f"🗄 *Archived:* {result.get('archived', 0)}\n"
+            f"🗑 *Deleted (older than {MAX_AGE_DAYS} days):* {result.get('deleted_old', 0)}\n"
             f"🚫 *Excluded:* {result.get('excluded', 0)}\n\n"
             "*Per tab:*\n"
         )
