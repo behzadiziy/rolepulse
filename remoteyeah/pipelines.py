@@ -1,75 +1,78 @@
-import sqlite3
 import json
-import dateparser
-from datetime import datetime, timezone
+import os
+import sqlite3
+
+from remoteyeah.dates import resolve_posted_date, utc_now
 from remoteyeah.items import RemoteJobItem
-from typing import Any
+
+STAGING_DB_PATH = os.getenv("STAGING_DB_PATH", "jobs_temp.db")
+
+STAGING_SCHEMA = """
+    CREATE TABLE scraped_jobs (
+        job_id TEXT PRIMARY KEY,
+        title TEXT,
+        company TEXT,
+        posted_date TEXT,
+        date_source TEXT,
+        posted_relative TEXT,
+        job_url TEXT,
+        locations TEXT,
+        location_type TEXT,
+        employment_types TEXT,
+        description TEXT,
+        skills TEXT,
+        tags TEXT,
+        scraped_date TEXT
+    )
+"""
+
 
 class SQLitePipeline:
+    """Stages scraped jobs in SQLite; SyncManager pushes them to Google Sheets when the crawl ends."""
+
     def __init__(self) -> None:
         self.conn: sqlite3.Connection | None = None
-        self.cursor: sqlite3.Cursor | None = None
-        self.db_path = 'jobs_temp.db'
+        self.db_path = STAGING_DB_PATH
 
-    def open_spider(self, spider: Any) -> None:
-        """Initialize SQLite DB connection and create table."""
+    def open_spider(self) -> None:
+        # Start every crawl from an empty staging table, so jobs left over from an earlier
+        # (failed) sync are never re-synced with stale data.
         self.conn = sqlite3.connect(self.db_path)
-        self.cursor = self.conn.cursor()
-        
-        self.cursor.execute('''
-            CREATE TABLE IF NOT EXISTS scraped_jobs (
-                job_id TEXT PRIMARY KEY,
-                title TEXT,
-                company TEXT,
-                posted_date TEXT,
-                job_age TEXT,
-                job_url TEXT,
-                tags TEXT,
-                scraped_date TEXT
-            )
-        ''')
+        self.conn.execute("DROP TABLE IF EXISTS scraped_jobs")
+        self.conn.execute(STAGING_SCHEMA)
         self.conn.commit()
 
-    def process_item(self, item: RemoteJobItem, spider: Any) -> RemoteJobItem:
-        """Parse the date and save locally."""
-        raw_date = str(item.get('posted_date', ''))
-        job_age = str(item.get('job_age', raw_date))
-        
-        # Parse relative date (e.g., "12 hours ago") to absolute YYYY-MM-DD
-        parsed_date = dateparser.parse(raw_date)
-        if parsed_date:
-            formatted_date = parsed_date.strftime('%Y-%m-%d')
-        else:
-            # Fallback to today if string is completely unparseable
-            formatted_date = datetime.now(timezone.utc).strftime('%Y-%m-%d')
-
-        # Convert tags list to a JSON string for SQLite storage
-        tags = item.get('tags', [])
-        tags_str = json.dumps(tags) if isinstance(tags, list) else str(tags)
-        
-        scraped_date = datetime.now(timezone.utc).strftime('%Y-%m-%d')
-
-        # INSERT OR IGNORE protects against duplicates being scraped during the same session
-        if self.cursor and self.conn:
-            self.cursor.execute('''
-                INSERT OR IGNORE INTO scraped_jobs 
-                (job_id, title, company, posted_date, job_age, job_url, tags, scraped_date)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ''', (
-                item.get('job_id'), 
-                item.get('title'), 
-                item.get('company'), 
-                formatted_date, 
-                job_age,
-                item.get('job_url'), 
-                tags_str, 
-                scraped_date
-            ))
+    def process_item(self, item: RemoteJobItem) -> RemoteJobItem:
+        now = utc_now()
+        posted, source = resolve_posted_date(item.get("date_posted_iso"), item.get("posted_relative"), now)
+        if self.conn:
+            self.conn.execute(
+                """
+                INSERT OR IGNORE INTO scraped_jobs
+                (job_id, title, company, posted_date, date_source, posted_relative, job_url, locations,
+                 location_type, employment_types, description, skills, tags, scraped_date)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    item.get("job_id"),
+                    item.get("title"),
+                    item.get("company"),
+                    posted.isoformat() if posted else "",
+                    source,
+                    item.get("posted_relative", ""),
+                    item.get("job_url"),
+                    json.dumps(item.get("locations") or []),
+                    item.get("location_type", ""),
+                    json.dumps(item.get("employment_types") or []),
+                    item.get("description", ""),
+                    json.dumps(item.get("skills") or []),
+                    json.dumps(item.get("tags") or []),
+                    now.date().isoformat(),
+                ),
+            )
             self.conn.commit()
-            
         return item
 
-    def close_spider(self, spider: Any) -> None:
-        """Close DB connection."""
+    def close_spider(self) -> None:
         if self.conn:
             self.conn.close()

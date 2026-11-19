@@ -25,7 +25,7 @@ nano .env
 Paste your production settings:
 ```ini
 EXECUTION_MODE=DAILY
-TARGET_ROLES="Magento, PHP, Laravel, DevOps, AI Automation"
+TARGET_ROLES="PHP, Laravel, DevOps Engineer, Machine Learning"
 GSPREAD_CREDENTIALS_FILE=credentials.json
 GSPREAD_SHEET_NAME=RemoteYeahJobs
 TELEGRAM_BOT_TOKEN=your_real_bot_token
@@ -56,7 +56,7 @@ uv venv --python 3.11
 source .venv/bin/activate
 
 # 5. Install your dependencies blazingly fast
-uv pip install scrapy gspread python-dotenv requests dateparser
+uv pip install scrapy scrapy-impersonate gspread python-dotenv requests
 ```
 
 ### Step 4: Perform a Dry-Run
@@ -93,7 +93,7 @@ Save and exit.
 ### 🎉 Deployment Complete!
 Your Data Engineering pipeline is now fully in production. 
 * It runs safely via SQLite.
-* It uses `dateparser` for perfect dates.
+* It reads exact posting dates from each job page's structured data.
 * It deduplicates via Google Sheets in O(1) time.
 * It batch-appends categorized data cleanly to specific tabs.
 * It automatically alerts you on Telegram.

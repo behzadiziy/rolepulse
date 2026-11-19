@@ -34,3 +34,6 @@ scraper.log
 
 # Scratch & temporary test samples
 samples/
+
+# Dry-run sync reports
+sync_report/
