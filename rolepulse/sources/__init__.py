@@ -5,8 +5,8 @@ board in BOARDS and it is picked up everywhere — CLI, cron run, exports.
 
 The dict key is the slug used to switch that board on or off:
 
-    JOBHUNT_SOURCES=themuse,reddit          # only these
-    JOBHUNT_DISABLE_SOURCES=reddit          # everything but these
+    ROLEPULSE_SOURCES=themuse,reddit          # only these
+    ROLEPULSE_DISABLE_SOURCES=reddit          # everything but these
 """
 
 import logging

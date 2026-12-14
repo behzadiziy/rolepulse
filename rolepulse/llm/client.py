@@ -44,8 +44,8 @@ class OpenRouterClient:
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
             # OpenRouter attributes traffic with these; harmless and polite.
-            "HTTP-Referer": "https://github.com/jobhunt",
-            "X-Title": "jobhunt",
+            "HTTP-Referer": "https://github.com/behzadiziy/rolepulse",
+            "X-Title": "rolepulse",
         }
 
     def chat(self, messages: list, json_only: bool = True) -> tuple:

@@ -1,15 +1,15 @@
 """Command-line interface.
 
-    python3 -m jobhunt run                    # crawl, append to sheet, show matches
-    python3 -m jobhunt run --notify           # ...and send the status report
-    python3 -m jobhunt run --track magento    # one track only
-    python3 -m jobhunt run --all              # include already-seen jobs
-    python3 -m jobhunt sheets --check         # verify Google Sheet access
-    python3 -m jobhunt stats                  # what the database knows
-    python3 -m jobhunt notify --test          # verify the Telegram wiring
-    python3 -m jobhunt check-ats lever:acme   # test an ATS token
-    python3 -m jobhunt reset                  # clear the dedupe index
-    python3 -m jobhunt migrate                # import legacy seen_jobs.json
+    python3 -m rolepulse run                    # crawl, append to sheet, show matches
+    python3 -m rolepulse run --notify           # ...and send the status report
+    python3 -m rolepulse run --track php        # one track only
+    python3 -m rolepulse run --all              # include already-seen jobs
+    python3 -m rolepulse sheets --check         # verify Google Sheet access
+    python3 -m rolepulse stats                  # what the database knows
+    python3 -m rolepulse notify --test          # verify the Telegram wiring
+    python3 -m rolepulse check-ats lever:acme   # test an ATS token
+    python3 -m rolepulse reset                  # clear the dedupe index
+    python3 -m rolepulse migrate                # import legacy seen_jobs.json
 """
 
 import argparse
@@ -29,7 +29,7 @@ from .storage.repository import JobRepository
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="jobhunt",
+        prog="rolepulse",
         description="Multi-track job aggregator with durable duplicate suppression.",
     )
     parser.add_argument("-v", "--verbose", action="store_true", help="debug logging")
@@ -38,7 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run", help="crawl every source (default command)")
     run.add_argument("--all", action="store_true", dest="include_seen",
                      help="include jobs already in the database")
-    run.add_argument("--track", help="magento | php | ai | devops")
+    run.add_argument("--track", help="php | ai | devops")
     run.add_argument("--min-score", type=int, default=None)
     run.add_argument("--per-track", type=int, default=None, help="max results per track")
     run.add_argument("--max-age", type=int, default=None,
@@ -186,7 +186,7 @@ def cmd_notify(settings: Settings, args: argparse.Namespace) -> int:
         if not csv_path.exists():
             print(f"No CSV at {csv_path}. Run a crawl first.", file=sys.stderr)
             return 1
-        report = notifier.send_document("<b>jobhunt</b> — manual CSV export", csv_path)
+        report = notifier.send_document("<b>rolepulse</b> — manual CSV export", csv_path)
 
     if report.skipped_reason:
         print(f"Skipped — {report.skipped_reason}")
@@ -284,7 +284,7 @@ def cmd_sources(settings: Settings, _args: argparse.Namespace) -> int:
           f"(discovery {'on' if settings.ats_discovery else 'off'})")
 
     if not enabled("reddit", settings):
-        print("\nToggle boards with JOBHUNT_SOURCES / JOBHUNT_DISABLE_SOURCES in .env.")
+        print("\nToggle boards with ROLEPULSE_SOURCES / ROLEPULSE_DISABLE_SOURCES in .env.")
     return 0
 
 
@@ -533,8 +533,8 @@ def _load_cv_or_explain(settings: Settings):
     cvs = load_cv_set(settings.llm.cv_dir, settings.llm.cv_path)
     if not cvs.loaded:
         print(f"\nNo CV — {cvs.error}.")
-        print("Put one CV per track in cv/ (magento.md, php.md, ai.md,")
-        print("devops.md), or point JOBHUNT_CV_PATH at a single .md/.txt file.")
+        print("Put one CV per track in cv/ (php.md, ai.md, devops.md),")
+        print("or point ROLEPULSE_CV_PATH at a single .md/.txt file.")
     return cvs
 
 
@@ -756,7 +756,7 @@ def cmd_check_ats(settings: Settings, args: argparse.Namespace) -> int:
         client.close()
 
     print(f"OK — '{source.token}' is a valid {source.provider} board with {len(jobs)} open jobs.")
-    print(f"Add it to JOBHUNT_{source.provider.upper()} in .env, or to Settings in config.py.")
+    print(f"Add it to ROLEPULSE_{source.provider.upper()} in .env, or to Settings in config.py.")
     return 0
 
 
@@ -775,7 +775,6 @@ def cmd_reset(settings: Settings, args: argparse.Namespace) -> int:
 def cmd_migrate(settings: Settings, _args: argparse.Namespace) -> int:
     candidates = [
         PROJECT_ROOT / "seen_jobs.json",
-        PROJECT_ROOT / "legacy" / "seen_jobs.json",
         Path.cwd() / "seen_jobs.json",
     ]
     source = next((p for p in candidates if p.exists()), None)
@@ -876,7 +875,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     argv = list(sys.argv[1:] if argv is None else argv)
 
-    # `python3 -m jobhunt` with no subcommand behaves like `run`, matching the
+    # `python3 -m rolepulse` with no subcommand behaves like `run`, matching the
     # old script's zero-argument usage.
     if not argv or (argv[0].startswith("-") and argv[0] not in ("-h", "--help", "-v", "--verbose")):
         argv = ["run", *argv]

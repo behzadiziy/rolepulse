@@ -407,7 +407,7 @@ def format_console(result: RunResult, settings: Settings, per_track_preview: int
         if disagreements:
             lines.append(f"     {len(disagreements)} of {len(result.reported)} "
                          f"reported jobs classified differently to the keywords "
-                         f"(jobhunt llm --compare)")
+                         f"(rolepulse llm --compare)")
 
     if result.artifacts:
         paths = ", ".join(str(p) for p in result.artifacts.values())

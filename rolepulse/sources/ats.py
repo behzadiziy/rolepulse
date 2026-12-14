@@ -4,7 +4,7 @@ The token is the slug in the careers URL:
     boards.greenhouse.io/TOKEN    jobs.lever.co/TOKEN
     jobs.ashbyhq.com/TOKEN        apply.workable.com/TOKEN
 
-Verify one before adding it:  python3 -m jobhunt check-ats lever:acme
+Verify one before adding it:  python3 -m rolepulse check-ats lever:acme
 """
 
 from datetime import datetime, timezone

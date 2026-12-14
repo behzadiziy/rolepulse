@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Entrypoint for the systemd timer. Runs a full crawl and pushes to Telegram.
 #
-# Any extra arguments are forwarded to `jobhunt run`, so the unit can be
+# Any extra arguments are forwarded to `rolepulse run`, so the unit can be
 # tweaked without editing this script:
-#   ExecStart=.../run_daily.sh --track magento --min-score 20
+#   ExecStart=.../run_daily.sh --track php --min-score 20
 
 set -euo pipefail
 
@@ -19,5 +19,5 @@ else
   PYTHON="${PYTHON:-$(command -v python3)}"
 fi
 
-echo "=== jobhunt run $(date -Is) ==="
-exec "$PYTHON" -m jobhunt run --notify "$@"
+echo "=== rolepulse run $(date -Is) ==="
+exec "$PYTHON" -m rolepulse run --notify "$@"

@@ -91,7 +91,7 @@ class LlmSettings:
     # Fit scoring needs a CV. No CV = no fit scoring, and the rest of the
     # layer carries on: it is one task of three, not a prerequisite.
     #
-    # cv_dir holds one CV per track (magento.md, php.md, ai.md, devops.md).
+    # cv_dir holds one CV per track (php.md, ai.md, devops.md).
     # cv_path is the override that uses a single CV for every track.
     cv_dir: "Path | None" = None
     cv_path: "Path | None" = None
@@ -102,7 +102,7 @@ class LlmSettings:
 
     def why_not(self) -> str:
         if not self.enabled:
-            return "disabled by JOBHUNT_LLM=0"
+            return "disabled by ROLEPULSE_LLM=0"
         if not self.api_key:
             return "OPENROUTER_API_KEY not set"
         if not self.model:
@@ -180,47 +180,47 @@ class Settings:
         load_env()
         settings = cls()
 
-        settings.region = os.environ.get("JOBHUNT_REGION", settings.region)
-        settings.per_track = _env_int("JOBHUNT_PER_TRACK", settings.per_track)
-        settings.min_score = _env_int("JOBHUNT_MIN_SCORE", settings.min_score)
-        settings.max_age_days = _env_int("JOBHUNT_MAX_AGE_DAYS", settings.max_age_days)
-        settings.remote_only = {v.lower() for v in _env_list("JOBHUNT_REMOTE_ONLY")}
-        settings.strict_filters = _env_flag("JOBHUNT_STRICT_FILTERS", settings.strict_filters)
-        settings.timeout = _env_int("JOBHUNT_TIMEOUT", settings.timeout)
-        settings.max_workers = _env_int("JOBHUNT_MAX_WORKERS", settings.max_workers)
+        settings.region = os.environ.get("ROLEPULSE_REGION", settings.region)
+        settings.per_track = _env_int("ROLEPULSE_PER_TRACK", settings.per_track)
+        settings.min_score = _env_int("ROLEPULSE_MIN_SCORE", settings.min_score)
+        settings.max_age_days = _env_int("ROLEPULSE_MAX_AGE_DAYS", settings.max_age_days)
+        settings.remote_only = {v.lower() for v in _env_list("ROLEPULSE_REMOTE_ONLY")}
+        settings.strict_filters = _env_flag("ROLEPULSE_STRICT_FILTERS", settings.strict_filters)
+        settings.timeout = _env_int("ROLEPULSE_TIMEOUT", settings.timeout)
+        settings.max_workers = _env_int("ROLEPULSE_MAX_WORKERS", settings.max_workers)
 
-        roles = _env_list("JOBHUNT_REMOTEYEAH_ROLES") or _env_list("TARGET_ROLES")
+        roles = _env_list("ROLEPULSE_REMOTEYEAH_ROLES") or _env_list("TARGET_ROLES")
         if roles:
             settings.remoteyeah_roles = roles
         settings.remoteyeah_max_pages = _env_int(
-            "JOBHUNT_REMOTEYEAH_MAX_PAGES", settings.remoteyeah_max_pages
+            "ROLEPULSE_REMOTEYEAH_MAX_PAGES", settings.remoteyeah_max_pages
         )
         settings.remoteyeah_delay = _env_float(
-            "JOBHUNT_REMOTEYEAH_DELAY", settings.remoteyeah_delay
+            "ROLEPULSE_REMOTEYEAH_DELAY", settings.remoteyeah_delay
         )
 
-        if db := os.environ.get("JOBHUNT_DB_PATH"):
+        if db := os.environ.get("ROLEPULSE_DB_PATH"):
             settings.db_path = Path(db).expanduser()
-        if out := os.environ.get("JOBHUNT_OUTPUT_DIR"):
+        if out := os.environ.get("ROLEPULSE_OUTPUT_DIR"):
             settings.output_dir = Path(out).expanduser()
 
         for key, attr in (
-            ("JOBHUNT_GREENHOUSE", "greenhouse_companies"),
-            ("JOBHUNT_LEVER", "lever_companies"),
-            ("JOBHUNT_ASHBY", "ashby_companies"),
-            ("JOBHUNT_WORKABLE", "workable_companies"),
-            ("JOBHUNT_SMARTRECRUITERS", "smartrecruiters_companies"),
-            ("JOBHUNT_RECRUITEE", "recruitee_companies"),
-            ("JOBHUNT_PERSONIO", "personio_companies"),
+            ("ROLEPULSE_GREENHOUSE", "greenhouse_companies"),
+            ("ROLEPULSE_LEVER", "lever_companies"),
+            ("ROLEPULSE_ASHBY", "ashby_companies"),
+            ("ROLEPULSE_WORKABLE", "workable_companies"),
+            ("ROLEPULSE_SMARTRECRUITERS", "smartrecruiters_companies"),
+            ("ROLEPULSE_RECRUITEE", "recruitee_companies"),
+            ("ROLEPULSE_PERSONIO", "personio_companies"),
         ):
             if os.environ.get(key):
                 setattr(settings, attr, _env_list(key))
 
-        settings.enabled_sources = set(_env_list("JOBHUNT_SOURCES"))
-        settings.disabled_sources = set(_env_list("JOBHUNT_DISABLE_SOURCES"))
-        settings.ats_discovery = _env_flag("JOBHUNT_ATS_DISCOVERY", settings.ats_discovery)
+        settings.enabled_sources = set(_env_list("ROLEPULSE_SOURCES"))
+        settings.disabled_sources = set(_env_list("ROLEPULSE_DISABLE_SOURCES"))
+        settings.ats_discovery = _env_flag("ROLEPULSE_ATS_DISCOVERY", settings.ats_discovery)
         settings.ats_retire_after_days = _env_int(
-            "JOBHUNT_ATS_RETIRE_DAYS", settings.ats_retire_after_days
+            "ROLEPULSE_ATS_RETIRE_DAYS", settings.ats_retire_after_days
         )
         settings.api_keys = {name: os.environ.get(name, "").strip() for name in API_KEY_VARS}
 
@@ -233,7 +233,7 @@ class Settings:
         settings.sheets = _sheets_settings(settings.output_dir)
         settings.llm = _llm_settings()
 
-        raw = os.environ.get("JOBHUNT_PROVIDERS_FILE", "").strip()
+        raw = os.environ.get("ROLEPULSE_PROVIDERS_FILE", "").strip()
         candidate = Path(raw).expanduser() if raw else PROJECT_ROOT / "providers.yaml"
         settings.providers_file = (candidate if candidate.is_absolute()
                                    else PROJECT_ROOT / candidate)
@@ -256,11 +256,11 @@ def _llm_settings() -> LlmSettings:
     return LlmSettings(
         api_key=os.environ.get("OPENROUTER_API_KEY", "").strip(),
         model=os.environ.get("OPENROUTER_MODEL", "").strip() or defaults.model,
-        batch_size=_env_int("JOBHUNT_LLM_BATCH_SIZE", defaults.batch_size),
-        min_confidence=_env_float("JOBHUNT_LLM_MIN_CONFIDENCE", defaults.min_confidence),
-        daily_cap_usd=_env_float("JOBHUNT_LLM_DAILY_CAP_USD", defaults.daily_cap_usd),
-        timeout=_env_int("JOBHUNT_LLM_TIMEOUT", defaults.timeout),
-        enabled=_env_flag("JOBHUNT_LLM", defaults.enabled),
+        batch_size=_env_int("ROLEPULSE_LLM_BATCH_SIZE", defaults.batch_size),
+        min_confidence=_env_float("ROLEPULSE_LLM_MIN_CONFIDENCE", defaults.min_confidence),
+        daily_cap_usd=_env_float("ROLEPULSE_LLM_DAILY_CAP_USD", defaults.daily_cap_usd),
+        timeout=_env_int("ROLEPULSE_LLM_TIMEOUT", defaults.timeout),
+        enabled=_env_flag("ROLEPULSE_LLM", defaults.enabled),
         cv_dir=_cv_dir(),
         cv_path=_cv_path(),
     )
@@ -268,7 +268,7 @@ def _llm_settings() -> LlmSettings:
 
 def _cv_dir() -> "Path | None":
     """Where the per-track CVs live. cv/ in the project root by default."""
-    raw = os.environ.get("JOBHUNT_CV_DIR", "").strip()
+    raw = os.environ.get("ROLEPULSE_CV_DIR", "").strip()
     if not raw:
         default = PROJECT_ROOT / "cv"
         return default if default.is_dir() else None
@@ -282,7 +282,7 @@ def _cv_path() -> "Path | None":
     Only honoured when set deliberately; the legacy cv.md in the project root
     is still picked up so an older install keeps working.
     """
-    raw = os.environ.get("JOBHUNT_CV_PATH", "").strip()
+    raw = os.environ.get("ROLEPULSE_CV_PATH", "").strip()
     if not raw:
         legacy = PROJECT_ROOT / "cv.md"
         return legacy if legacy.exists() else None

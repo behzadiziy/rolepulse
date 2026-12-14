@@ -41,7 +41,7 @@ def check(strict: bool = True) -> list[str]:
         )
 
     if problems and strict:
-        print("jobhunt cannot start:\n", file=sys.stderr)
+        print("rolepulse cannot start:\n", file=sys.stderr)
         for problem in problems:
             print(f"  - {problem}\n", file=sys.stderr)
         sys.exit(78)  # EX_CONFIG
@@ -50,7 +50,7 @@ def check(strict: bool = True) -> list[str]:
 
 
 def report() -> str:
-    """Human-readable environment summary, for `jobhunt doctor`."""
+    """Human-readable environment summary, for `rolepulse doctor`."""
     return (
         f"Python : {sys.version.split()[0]}  (need >= {'.'.join(map(str, MIN_PYTHON))})\n"
         f"SQLite : {sqlite3.sqlite_version}  (need >= {'.'.join(map(str, MIN_SQLITE))})\n"

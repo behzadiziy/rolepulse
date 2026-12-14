@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install (or refresh) the systemd user timer that runs jobhunt at 10:00 daily.
+# Install (or refresh) the systemd user timer that runs rolepulse at 10:00 daily.
 #
 #   ./scripts/install_timer.sh            install and enable
 #   ./scripts/install_timer.sh --uninstall  remove it again
@@ -10,24 +10,24 @@ PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 UNIT_DIR="$HOME/.config/systemd/user"
 
 if [[ "${1:-}" == "--uninstall" ]]; then
-  systemctl --user disable --now jobhunt.timer 2>/dev/null || true
-  rm -f "$UNIT_DIR/jobhunt.service" "$UNIT_DIR/jobhunt.timer"
+  systemctl --user disable --now rolepulse.timer 2>/dev/null || true
+  rm -f "$UNIT_DIR/rolepulse.service" "$UNIT_DIR/rolepulse.timer"
   systemctl --user daemon-reload
-  echo "Removed jobhunt.timer and jobhunt.service."
+  echo "Removed rolepulse.timer and rolepulse.service."
   exit 0
 fi
 
 mkdir -p "$UNIT_DIR"
 
 # Units are templated so the project can live anywhere.
-sed "s|@PROJECT_DIR@|$PROJECT_DIR|g" "$PROJECT_DIR/systemd/jobhunt.service" \
-  > "$UNIT_DIR/jobhunt.service"
-cp "$PROJECT_DIR/systemd/jobhunt.timer" "$UNIT_DIR/jobhunt.timer"
+sed "s|@PROJECT_DIR@|$PROJECT_DIR|g" "$PROJECT_DIR/systemd/rolepulse.service" \
+  > "$UNIT_DIR/rolepulse.service"
+cp "$PROJECT_DIR/systemd/rolepulse.timer" "$UNIT_DIR/rolepulse.timer"
 
 chmod +x "$PROJECT_DIR/scripts/run_daily.sh"
 
 systemctl --user daemon-reload
-systemctl --user enable --now jobhunt.timer
+systemctl --user enable --now rolepulse.timer
 
 # Without lingering, user timers only run while a session is open — a headless
 # 10:00 firing would be silently skipped after a logout.
@@ -38,4 +38,4 @@ if ! loginctl show-user "$USER" --property=Linger 2>/dev/null | grep -q "Linger=
 fi
 
 echo
-systemctl --user list-timers jobhunt.timer --no-pager
+systemctl --user list-timers rolepulse.timer --no-pager

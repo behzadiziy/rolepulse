@@ -9,7 +9,7 @@ from .base import PartialFetchMixin
 from .keyed import KeyedSource
 
 API = "https://api.adzuna.com/v1/api/jobs/{country}/search/1"
-QUERIES = ("magento developer", "php developer", "devops engineer", "ai engineer")
+QUERIES = ("php developer", "devops engineer", "ai engineer")
 RESULTS_PER_QUERY = 50
 
 

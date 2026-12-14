@@ -11,15 +11,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from jobhunt.providers import REGISTRY, load_providers, run_providers  # noqa: E402
-from jobhunt.providers.base import Provider, ProviderConfig, ProviderError  # noqa: E402
-from jobhunt.providers.budget import BudgetLedger  # noqa: E402
-from jobhunt.providers.generic import GenericProvider, _dig  # noqa: E402
-from jobhunt.providers.runner import (  # noqa: E402
+from rolepulse.providers import REGISTRY, load_providers, run_providers  # noqa: E402
+from rolepulse.providers.base import Provider, ProviderConfig, ProviderError  # noqa: E402
+from rolepulse.providers.budget import BudgetLedger  # noqa: E402
+from rolepulse.providers.generic import GenericProvider, _dig  # noqa: E402
+from rolepulse.providers.runner import (  # noqa: E402
     BROKEN, CIRCUIT_BREAKER_FAILURES, DEGRADED, EXHAUSTED, OK, SKIPPED,
 )
-from jobhunt.providers.theirstack import TheirStack  # noqa: E402
-from jobhunt.storage.repository import JobRepository  # noqa: E402
+from rolepulse.providers.theirstack import TheirStack  # noqa: E402
+from rolepulse.storage.repository import JobRepository  # noqa: E402
 
 
 def repo_in(tmp) -> JobRepository:
@@ -329,7 +329,7 @@ providers:
     max_credits_per_run: 6
     priority: 1
     options:
-      technology: [magento]
+      technology: [laravel]
 """
 
 
@@ -345,7 +345,7 @@ def test_the_key_comes_from_the_environment_not_the_file():
                                      environ={"THEIRSTACK_API_KEY": "secret"})
         assert note == ""
         assert cfg.api_key == "secret"
-        assert cfg.options["technology"] == ["magento"]
+        assert cfg.options["technology"] == ["laravel"]
 
 
 def test_a_key_written_into_the_file_is_ignored():
@@ -400,13 +400,13 @@ def test_the_shipped_providers_yaml_lists_every_registered_provider():
 
 def theirstack_payload():
     return {"data": [{
-        "job_title": "Senior Magento Developer",
+        "job_title": "Senior PHP Developer",
         "company_object": {"name": "Acme Commerce"},
         "url": "https://acme.example/jobs/1",
         "location": "Austin, TX",
-        "description": "magento 2 adobe commerce php",
+        "description": "php 8 laravel symfony",
         "date_posted": "2026-08-01",
-        "technology_slugs": ["magento", "php"],
+        "technology_slugs": ["laravel", "php"],
         "remote": True,
         "salary_string": "$130,000-$160,000",
         "seniority": "senior",
@@ -416,11 +416,11 @@ def theirstack_payload():
 def test_theirstack_asks_for_the_technology_filter():
     """The technology filter is the reason this provider is first."""
     client = FakeClient(FakeResponse(theirstack_payload()))
-    cfg = config(options={"technology": ["magento"], "countries": ["US"], "limit": 6})
+    cfg = config(options={"technology": ["laravel"], "countries": ["US"], "limit": 6})
     TheirStack(cfg, client).fetch(6)
 
     _, kwargs = client.session.calls[0]
-    assert kwargs["json"]["job_technology_slug_or"] == ["magento"]
+    assert kwargs["json"]["job_technology_slug_or"] == ["laravel"]
     assert kwargs["json"]["job_country_code_or"] == ["US"]
     assert kwargs["headers"]["Authorization"] == "Bearer k"
 
@@ -429,7 +429,7 @@ def test_theirstack_normalises_into_the_job_schema():
     client = FakeClient(FakeResponse(theirstack_payload()))
     [job] = TheirStack(config(), client).fetch(10)
 
-    assert job.title == "Senior Magento Developer"
+    assert job.title == "Senior PHP Developer"
     assert job.company == "Acme Commerce"
     assert job.url == "https://acme.example/jobs/1"
     assert job.provider == "theirstack"          # the Provider column
@@ -458,7 +458,7 @@ def test_theirstack_reports_auth_failure_in_words():
 
 
 def test_a_changed_schema_is_a_named_failure_not_a_silent_zero():
-    """Returning [] here would read as 'no Magento jobs this week', which is
+    """Returning [] here would read as 'no PHP jobs this week', which is
     a very different thing from 'they renamed the response'."""
     client = FakeClient(FakeResponse({"items": []}))
     try:

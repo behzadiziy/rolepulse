@@ -7,9 +7,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from jobhunt.domain.scoring import enrich  # noqa: E402
-from jobhunt.models import make_job  # noqa: E402
-from jobhunt.storage.repository import JobRepository  # noqa: E402
+from rolepulse.domain.scoring import enrich  # noqa: E402
+from rolepulse.models import make_job  # noqa: E402
+from rolepulse.storage.repository import JobRepository  # noqa: E402
 
 
 def build(title, company="Acme"):
@@ -40,8 +40,8 @@ def test_only_the_unseen_job_is_reported_on_a_later_run():
     with tempfile.TemporaryDirectory() as td:
         with fresh_repo(Path(td)) as repo:
             repo.record([build("PHP Developer")])
-            new, known = repo.partition([build("PHP Developer"), build("Magento 2 Developer")])
-            assert [j.title for j in new] == ["Magento 2 Developer"]
+            new, known = repo.partition([build("PHP Developer"), build("Laravel Developer")])
+            assert [j.title for j in new] == ["Laravel Developer"]
             assert len(known) == 1
 
 

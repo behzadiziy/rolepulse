@@ -2,7 +2,7 @@
 
 One CV per track, because a fit score is only meaningful when the document it
 was scored against is the one that role would actually be judged on. A
-Magento-shaped CV scored against a DevOps posting produces a number that
+PHP-shaped CV scored against a DevOps posting produces a number that
 measures the CV's shape rather than the candidate's chances.
 
 Each CV's hash becomes part of its fit cache key. That is not tidiness: edit a
@@ -12,10 +12,10 @@ month's version.
 
 Resolution order:
 
-    JOBHUNT_CV_PATH set   one CV, used for every track (explicit override)
-    cv/ directory         one CV per track, by slug — the normal case
-    cv.md in the root     one CV, used for every track (legacy)
-    none of the above     fit scoring and cover notes stay off
+    ROLEPULSE_CV_PATH set   one CV, used for every track (explicit override)
+    cv/ directory           one CV per track, by slug — the normal case
+    cv.md in the root       one CV, used for every track (legacy)
+    none of the above       fit scoring and cover notes stay off
 
 A track with no CV of its own is NOT quietly given another track's. It goes
 unscored and the run says so, because a plausible-looking 74 produced from
@@ -35,7 +35,6 @@ MAX_BYTES = 200_000
 # Track name -> the filename stem its CV lives under. Slugs rather than track
 # names because "PHP / Laravel" cannot be a filename.
 TRACK_SLUGS = {
-    "Magento 2": "magento",
     "PHP / Laravel": "php",
     "AI Automation": "ai",
     "DevOps": "devops",
@@ -70,7 +69,7 @@ class CvSet:
     by_slug: dict = field(default_factory=dict)
     directory: str = ""
     error: str = ""
-    # True when one CV covers every track (JOBHUNT_CV_PATH or legacy cv.md).
+    # True when one CV covers every track (ROLEPULSE_CV_PATH or legacy cv.md).
     single: bool = False
 
     @property
@@ -125,7 +124,7 @@ class CvSet:
 def load_cv(path) -> Cv:
     """Read one CV. Never raises — a missing CV disables a feature, not a run."""
     if not path:
-        return Cv(error="JOBHUNT_CV_PATH not set")
+        return Cv(error="ROLEPULSE_CV_PATH not set")
 
     candidate = Path(path).expanduser()
     if not candidate.exists():
@@ -133,7 +132,7 @@ def load_cv(path) -> Cv:
     if candidate.suffix.lower() not in READABLE_SUFFIXES:
         return Cv(path=str(candidate), error=(
             f"{candidate.suffix} is not readable as text — export the CV to "
-            f".md or .txt and point JOBHUNT_CV_PATH at that"
+            f".md or .txt and point ROLEPULSE_CV_PATH at that"
         ))
 
     try:
@@ -163,7 +162,7 @@ def load_cv_set(cv_dir=None, cv_path=None) -> CvSet:
         return CvSet.of_single(load_cv(cv_path))
 
     if not cv_dir:
-        return CvSet(error="no CV configured (JOBHUNT_CV_DIR / JOBHUNT_CV_PATH)")
+        return CvSet(error="no CV configured (ROLEPULSE_CV_DIR / ROLEPULSE_CV_PATH)")
 
     directory = Path(cv_dir).expanduser()
     if not directory.is_dir():

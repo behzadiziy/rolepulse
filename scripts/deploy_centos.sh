@@ -7,14 +7,14 @@
 #   sudo ./scripts/deploy_centos.sh
 #
 # Environment overrides:
-#   INSTALL_DIR=/opt/jobhunt   where the app lives
-#   RUN_USER=jobhunt           the service account it runs as
-#   PYTHON=python3.12          interpreter to build the venv with
+#   INSTALL_DIR=/opt/rolepulse   where the app lives
+#   RUN_USER=rolepulse           the service account it runs as
+#   PYTHON=python3.12            interpreter to build the venv with
 
 set -euo pipefail
 
-INSTALL_DIR="${INSTALL_DIR:-/opt/jobhunt}"
-RUN_USER="${RUN_USER:-jobhunt}"
+INSTALL_DIR="${INSTALL_DIR:-/opt/rolepulse}"
+RUN_USER="${RUN_USER:-rolepulse}"
 PYTHON="${PYTHON:-}"
 
 log()  { printf '\n\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -26,7 +26,7 @@ die()  { printf '\033[1;31m[fail]\033[0m %s\n' "$*" >&2; exit 1; }
 SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # ── 1. Pick an interpreter ───────────────────────────────────────────────────
-# jobhunt needs >= 3.10. RHEL 9's default python3 is 3.9, so prefer an
+# rolepulse needs >= 3.10. RHEL 9's default python3 is 3.9, so prefer an
 # explicitly installed newer one.
 if [[ -z "$PYTHON" ]]; then
   for candidate in python3.13 python3.12 python3.11 python3.10 python3; do
@@ -77,13 +77,13 @@ fi
 "$INSTALL_DIR/.venv/bin/pip" install --quiet --upgrade pip
 
 # Editable install rather than a bare `pip install -r requirements.txt`.
-# It pins the package to $INSTALL_DIR and provides the `jobhunt` console
-# script, which — unlike `python -m jobhunt` — never picks up a stray
-# jobhunt/ directory from the caller's cwd.
+# It pins the package to $INSTALL_DIR and provides the `rolepulse` console
+# script, which — unlike `python -m rolepulse` — never picks up a stray
+# rolepulse/ directory from the caller's cwd.
 "$INSTALL_DIR/.venv/bin/pip" install --quiet -e "$INSTALL_DIR"
 
-JOBHUNT_BIN="$INSTALL_DIR/.venv/bin/jobhunt"
-[[ -x "$JOBHUNT_BIN" ]] || die "Editable install did not produce $JOBHUNT_BIN"
+ROLEPULSE_BIN="$INSTALL_DIR/.venv/bin/rolepulse"
+[[ -x "$ROLEPULSE_BIN" ]] || die "Editable install did not produce $ROLEPULSE_BIN"
 
 # ── 5. Ownership and permissions ─────────────────────────────────────────────
 log "Setting ownership and permissions"
@@ -96,7 +96,7 @@ chmod +x "$INSTALL_DIR/scripts/"*.sh 2>/dev/null || true
 
 # ── 6. systemd units ─────────────────────────────────────────────────────────
 log "Installing systemd units"
-for unit in jobhunt.service jobhunt.timer; do
+for unit in rolepulse.service rolepulse.timer; do
   sed -e "s|@INSTALL_DIR@|$INSTALL_DIR|g" -e "s|@RUN_USER@|$RUN_USER|g" \
     "$INSTALL_DIR/systemd/system/$unit" > "/etc/systemd/system/$unit"
 done
@@ -112,7 +112,7 @@ fi
 log "Environment check"
 # Run from $INSTALL_DIR via the console script so paths resolve against the
 # install, not against whatever directory the deploy was launched from.
-(cd "$INSTALL_DIR" && sudo -u "$RUN_USER" "$JOBHUNT_BIN" doctor) || true
+(cd "$INSTALL_DIR" && sudo -u "$RUN_USER" "$ROLEPULSE_BIN" doctor) || true
 
 cat <<EOF
 
@@ -128,13 +128,13 @@ Next:
        sudo -u $RUN_USER vi $INSTALL_DIR/.env
        sudo install -o $RUN_USER -g $RUN_USER -m600 \\
             service-account.json $INSTALL_DIR/credentials/service-account.json
-  2. Re-check:   sudo -u $RUN_USER $JOBHUNT_BIN doctor
-  3. Test once:  sudo systemctl start jobhunt.service
-                 sudo journalctl -u jobhunt -n 40 --no-pager
-  4. Enable:     sudo systemctl enable --now jobhunt.timer
-                 systemctl list-timers jobhunt.timer
+  2. Re-check:   sudo -u $RUN_USER $ROLEPULSE_BIN doctor
+  3. Test once:  sudo systemctl start rolepulse.service
+                 sudo journalctl -u rolepulse -n 40 --no-pager
+  4. Enable:     sudo systemctl enable --now rolepulse.timer
+                 systemctl list-timers rolepulse.timer
 
-Always invoke it as $JOBHUNT_BIN — 'python -m jobhunt' resolves against the
+Always invoke it as $ROLEPULSE_BIN — 'python -m rolepulse' resolves against the
 current directory and will use the wrong copy if you run it from a checkout.
 ────────────────────────────────────────────────────────────────
 EOF

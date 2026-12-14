@@ -6,18 +6,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from jobhunt.common.dates import now_utc, parse_date  # noqa: E402
-from jobhunt.domain.quality import (  # noqa: E402
+from rolepulse.common.dates import now_utc, parse_date  # noqa: E402
+from rolepulse.domain.quality import (  # noqa: E402
     APPROX, MISSING, OK, UNKNOWN_DATE, date_accuracy, posted_date,
 )
-from jobhunt.domain.scoring import score  # noqa: E402
-from jobhunt.domain.tracks import TRACKS, UNRELIABLE_DATE_SOURCES  # noqa: E402
-from jobhunt.exporters.csv_export import WORKLIST_COLUMNS  # noqa: E402
-from jobhunt.exporters.google_sheets import (  # noqa: E402
+from rolepulse.domain.scoring import score  # noqa: E402
+from rolepulse.domain.tracks import TRACKS, UNRELIABLE_DATE_SOURCES  # noqa: E402
+from rolepulse.exporters.csv_export import WORKLIST_COLUMNS  # noqa: E402
+from rolepulse.exporters.google_sheets import (  # noqa: E402
     COLUMNS, EXTRACTED_COLUMNS, FIT_COLUMNS, MANUAL_COLUMNS, PENDING_COLUMNS,
     GoogleSheetsSync, _remap_rows,
 )
-from jobhunt.models import make_job  # noqa: E402
+from rolepulse.models import make_job  # noqa: E402
 
 
 def build(title="PHP Developer", source="Djinni", posted="", body="php laravel"):
@@ -99,12 +99,11 @@ def test_ai_and_devops_require_the_core_term_in_the_title():
     assert TRACKS["DevOps"]["core_in_title"] is True
 
 
-def test_magento_and_php_still_match_on_body_text():
-    assert TRACKS["Magento 2"]["core_in_title"] is False
+def test_php_still_matches_on_body_text():
     assert TRACKS["PHP / Laravel"]["core_in_title"] is False
 
-    body_only = build(title="Backend Developer", body="we run magento 2 and adobe commerce")
-    assert score(body_only)[0] == "Magento 2"
+    body_only = build(title="Backend Developer", body="we run php 8 and laravel")
+    assert score(body_only)[0] == "PHP / Laravel"
 
 
 def test_ai_boilerplate_in_the_body_no_longer_creates_an_ai_job():
@@ -143,17 +142,13 @@ def test_rejected_titles_return_no_track_not_a_penalty():
                   "Talent Acquisition Partner",
                   "Executive Assistant to the CTO",
                   "Legal Counsel, Commercial"):
-        track, points, hits = score(build(title=title, body="magento 2 adobe commerce ai llm"))
+        track, points, hits = score(build(title=title, body="php laravel symfony ai llm"))
         assert track is None, f"{title!r} should be rejected"
         assert points == 0 and hits == []
 
 
 def test_engineering_titles_survive_the_new_exclusions():
-    # Each body is the one that role would actually carry — a shared body
-    # mentioning magento would (correctly) pull everything onto the x3.0
-    # Magento track and prove nothing.
     for title, body, expected in (
-        ("PHP Magento Backend Developer", "magento 2 adobe commerce php", "Magento 2"),
         ("Senior AI Engineer (Python)", "python llm rag openai", "AI Automation"),
         ("DevOps/SRE Lead", "kubernetes terraform aws", "DevOps"),
         ("Lead PHP/Symfony Engineer", "php symfony doctrine", "PHP / Laravel"),
@@ -173,14 +168,14 @@ V2_HEADER = ["Date added", "Posted date", "Date accuracy", "Priority", "Track",
              "Rank", "Age at add", "Role", "Company", "Source", "Link", "STATUS",
              "Date applied", "Applied via", "Follow-up sent", "Notes", "Fingerprint"]
 
-V2_ROW = ["2026-07-29", "2026-07-22", "ok", "APPLY TODAY", "Magento 2", "72",
-          "7d", "PHP Magento Backend Developer", "TDot", "Djinni", "https://x",
+V2_ROW = ["2026-07-29", "2026-07-22", "ok", "APPLY TODAY", "PHP / Laravel", "72",
+          "7d", "PHP Laravel Backend Developer", "TDot", "Djinni", "https://x",
           "Applied", "2026-07-28", "email", "yes", "spoke to CTO", "abc123"]
 
 
 def test_migration_preserves_hand_edited_values():
-    old_row = ["2026-07-29", "APPLY TODAY", "Magento 2", "72", "7d",
-               "PHP Magento Backend Developer", "TDot", "Djinni", "https://x",
+    old_row = ["2026-07-29", "APPLY TODAY", "PHP / Laravel", "72", "7d",
+               "PHP Laravel Backend Developer", "TDot", "Djinni", "https://x",
                "Applied", "2026-07-28", "email", "yes", "spoke to CTO", "abc123"]
 
     [new_row] = _remap_rows(V1_HEADER, [old_row])

@@ -11,16 +11,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from jobhunt.config import TelegramSettings  # noqa: E402
-from jobhunt.domain.scoring import enrich  # noqa: E402
-from jobhunt.exporters.google_sheets import (  # noqa: E402
+from rolepulse.common.dates import now_utc  # noqa: E402
+from rolepulse.config import TelegramSettings  # noqa: E402
+from rolepulse.domain.scoring import enrich  # noqa: E402
+from rolepulse.exporters.google_sheets import (  # noqa: E402
     COLUMNS, EXTRACTED_COLUMNS, FIT_COLUMNS, MANUAL_COLUMNS, PENDING_COLUMNS,
     TAB_NAMES, TAB_COLORS, GoogleSheetsSync, SheetsError, SheetsSettings, SheetStatus,
     _match_tab, describe_multi, build_styling_requests,
 )
-from jobhunt.models import make_job  # noqa: E402
-from jobhunt.notifiers.telegram import TelegramNotifier  # noqa: E402
-from jobhunt.status import RunStatus  # noqa: E402
+from rolepulse.models import make_job  # noqa: E402
+from rolepulse.notifiers.telegram import TelegramNotifier  # noqa: E402
+from rolepulse.status import RunStatus  # noqa: E402
 
 
 def build(title="Senior PHP Developer", company="Acme", body="php laravel remote senior"):
@@ -138,11 +139,21 @@ def test_sheet_row_carries_the_fingerprint_last():
     assert COLUMNS[-1] == "Fingerprint"
 
 
-def test_magento_rows_are_flagged_apply_today():
-    magento = enrich(make_job("Djinni", "Magento 2 Developer", "Acme",
-                              "https://example.com", "Remote",
-                              "magento 2 adobe commerce", "", ""))
-    assert GoogleSheetsSync._row(magento)[COLUMNS.index("Priority")] == "APPLY TODAY"
+def test_high_rank_rows_are_flagged_apply_today():
+    urgent_php = enrich(make_job(
+        "Djinni",
+        "Senior Lead PHP / Laravel Architect (Remote US)",
+        "Acme",
+        "https://example.com",
+        "Remote",
+        "php 8 laravel symfony composer phpunit eloquent livewire microservices graphql united states",
+        now_utc().isoformat(),
+        "",
+    ))
+    normal_php = enrich(make_job("Djinni", "PHP Developer", "Acme",
+                                 "https://example.com", "Remote", "php", "", ""))
+    assert GoogleSheetsSync._row(urgent_php)[COLUMNS.index("Priority")] == "APPLY TODAY"
+    assert GoogleSheetsSync._row(normal_php)[COLUMNS.index("Priority")] == ""
 
 
 def test_manual_columns_start_empty_so_edits_are_never_clobbered():
@@ -198,10 +209,17 @@ def test_extracted_columns_carry_the_llm_answer_when_there_is_one():
 def test_every_other_column_is_actually_populated():
     """The row is built from a name→value map, so a mistyped key would show up
     as a silently empty column rather than a crash. This is what catches it."""
-    magento = enrich(make_job("Djinni", "Magento 2 Developer", "Acme",
-                              "https://example.com/job", "Remote",
-                              "magento 2 adobe commerce", "2026-07-22", ""))
-    row = GoogleSheetsSync._row(magento)
+    php_job = enrich(make_job(
+        "Djinni",
+        "Senior Lead PHP / Laravel Architect (Remote US)",
+        "Acme",
+        "https://example.com/job",
+        "Remote",
+        "php 8 laravel symfony composer phpunit eloquent livewire microservices graphql united states",
+        now_utc().isoformat(),
+        "",
+    ))
+    row = GoogleSheetsSync._row(php_job)
 
     for index, column in enumerate(COLUMNS):
         if column in PENDING_COLUMNS or column in MANUAL_COLUMNS:
@@ -233,8 +251,8 @@ V2_HEADER = ["Date added", "Posted date", "Date accuracy", "Priority", "Track",
              "Rank", "Age at add", "Role", "Company", "Source", "Link", "STATUS",
              "Date applied", "Applied via", "Follow-up sent", "Notes", "Fingerprint"]
 
-V2_ROW = ["2026-07-29", "2026-07-22", "ok", "", "Magento 2", "72", "7d",
-          "PHP Magento Backend Developer", "TDot", "Djinni", "https://x",
+V2_ROW = ["2026-07-29", "2026-07-22", "ok", "", "PHP / Laravel", "72", "7d",
+          "PHP Laravel Backend Developer", "TDot", "Djinni", "https://x",
           "Applied", "2026-07-28", "email", "yes", "spoke to CTO", "abc123"]
 
 
@@ -358,21 +376,20 @@ def test_run_status_is_unhealthy_when_the_sheet_failed():
 
 def test_describe_multi_shows_per_tab_counts():
     statuses = [
-        SheetStatus(enabled=True, ok=True, appended=3, sheet_name="Magento 2"),
-        SheetStatus(enabled=True, ok=True, appended=0, sheet_name="PHP / Laravel"),
+        SheetStatus(enabled=True, ok=True, appended=3, sheet_name="PHP / Laravel"),
         SheetStatus(enabled=True, ok=True, appended=5, sheet_name="AI Automation"),
         SheetStatus(enabled=True, ok=True, appended=0, sheet_name="DevOps"),
     ]
     text = describe_multi(statuses)
     assert "updated" in text
-    assert "3 → Magento 2" in text
+    assert "3 → PHP / Laravel" in text
     assert "5 → AI Automation" in text
-    assert "PHP / Laravel" not in text  # 0 appended, not shown
+    assert "DevOps" not in text  # 0 appended, not shown
 
 
 def test_describe_multi_reports_unchanged_when_nothing_appended():
     statuses = [
-        SheetStatus(enabled=True, ok=True, appended=0, sheet_name="Magento 2"),
+        SheetStatus(enabled=True, ok=True, appended=0, sheet_name="PHP / Laravel"),
         SheetStatus(enabled=True, ok=True, appended=0, sheet_name="DevOps"),
     ]
     assert "unchanged" in describe_multi(statuses)
@@ -380,7 +397,7 @@ def test_describe_multi_reports_unchanged_when_nothing_appended():
 
 def test_describe_multi_reports_failure():
     statuses = [
-        SheetStatus(enabled=True, ok=True, appended=2, sheet_name="Magento 2"),
+        SheetStatus(enabled=True, ok=True, appended=2, sheet_name="PHP / Laravel"),
         SheetStatus(enabled=True, ok=False, error="permission denied", sheet_name="DevOps"),
     ]
     text = describe_multi(statuses)
@@ -397,7 +414,7 @@ def test_describe_multi_reports_unconfigured():
 
 def test_tab_names_cover_all_tracks():
     """Every track defined in TRACK_ORDER must have a tab name."""
-    from jobhunt.domain.tracks import TRACK_ORDER
+    from rolepulse.domain.tracks import TRACK_ORDER
     for track in TRACK_ORDER:
         assert track in TAB_NAMES, f"Missing tab name for track: {track}"
 
@@ -405,7 +422,7 @@ def test_tab_names_cover_all_tracks():
 # ── styling & theming ────────────────────────────────────────────────────────
 
 def test_build_styling_requests_includes_header_and_tab_colors():
-    requests = build_styling_requests(sheet_id=123, tab_name="Magento 2")
+    requests = build_styling_requests(sheet_id=123, tab_name="PHP / Laravel")
     assert len(requests) > 0
 
     # Verify tab color was set
@@ -413,7 +430,7 @@ def test_build_styling_requests_includes_header_and_tab_colors():
     assert len(prop_updates) == 1
     props = prop_updates[0]["updateSheetProperties"]["properties"]
     assert props["sheetId"] == 123
-    assert props["tabColorStyle"]["rgbColor"] == TAB_COLORS["Magento 2"]
+    assert props["tabColorStyle"]["rgbColor"] == TAB_COLORS["PHP / Laravel"]
     assert props["gridProperties"]["frozenRowCount"] == 1
 
     # Verify header formatting

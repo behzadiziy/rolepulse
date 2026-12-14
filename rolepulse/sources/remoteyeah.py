@@ -292,7 +292,7 @@ class RemoteYeah(Source, PartialFetchMixin):
             if status in REDIRECT_STATUSES or status == 404:
                 log.error(
                     "Role '%s' has no RemoteYeah category page (%s -> HTTP %d %s). "
-                    "Fix JOBHUNT_REMOTEYEAH_ROLES; e.g. 'DevOps Engineer', 'PHP', 'Laravel', 'Machine Learning'.",
+                    "Fix ROLEPULSE_REMOTEYEAH_ROLES; e.g. 'DevOps Engineer', 'PHP', 'Laravel', 'Machine Learning'.",
                     role,
                     next_url,
                     status,

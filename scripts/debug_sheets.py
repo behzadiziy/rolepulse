@@ -46,7 +46,7 @@ print(f"Sheets: {sheets}")
 
 # Test 2: Read range with current quote implementation
 print("\n── Test 2: Read Range (with quote) ──")
-tab = "'Magento 2'"
+tab = "'PHP / Laravel'"
 range_quoted = quote(f"{tab}!A1:ZZ")
 url2 = f"https://sheets.googleapis.com/v4/spreadsheets/{spreadsheet_id}/values/{range_quoted}"
 print(f"Requesting URL: {url2}")

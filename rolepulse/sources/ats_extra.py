@@ -8,7 +8,7 @@ providers, and nothing else can tell them apart.
     TOKEN.recruitee.com/api/offers
     TOKEN.jobs.personio.de/xml
 
-Verify one before adding it:  python3 -m jobhunt check-ats recruitee:acme
+Verify one before adding it:  python3 -m rolepulse check-ats recruitee:acme
 """
 
 from ..models import Job, make_job

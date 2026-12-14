@@ -12,15 +12,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from jobhunt.config import LlmSettings, Settings  # noqa: E402
-from jobhunt.domain.scoring import enrich, score  # noqa: E402
-from jobhunt.llm.client import LlmError, estimate_tokens  # noqa: E402
-from jobhunt.llm.enrich import LlmEnricher, _parse, cache_key  # noqa: E402
-from jobhunt.llm.prompts import (  # noqa: E402
+from rolepulse.config import LlmSettings, Settings  # noqa: E402
+from rolepulse.domain.scoring import enrich, score  # noqa: E402
+from rolepulse.llm.client import LlmError, estimate_tokens  # noqa: E402
+from rolepulse.llm.enrich import LlmEnricher, _parse, cache_key  # noqa: E402
+from rolepulse.llm.prompts import (  # noqa: E402
     DESCRIPTION_LIMIT, PROMPT_VERSION, TASK, build_messages,
 )
-from jobhunt.models import make_job  # noqa: E402
-from jobhunt.storage.repository import JobRepository  # noqa: E402
+from rolepulse.models import make_job  # noqa: E402
+from rolepulse.storage.repository import JobRepository  # noqa: E402
 
 
 def build(title="Senior PHP Developer", body="php laravel remote", company="Acme"):
@@ -101,7 +101,7 @@ def test_the_layer_can_be_switched_off_with_a_key_present():
         with repo_in(td) as repo:
             status = LlmEnricher(settings(enabled=False), repo, None).enrich([build()])
             assert not status.enabled
-            assert "JOBHUNT_LLM=0" in status.skipped_reason
+            assert "ROLEPULSE_LLM=0" in status.skipped_reason
 
 
 def test_the_keyword_answer_is_kept_even_when_the_layer_is_off():
@@ -410,20 +410,20 @@ def test_prompt_version_is_an_integer_that_can_be_bumped():
 
 # ── CV loading ───────────────────────────────────────────────────────────────
 
-from jobhunt.llm.cv import Cv, load_cv  # noqa: E402
-from jobhunt.llm.prompts import (  # noqa: E402
+from rolepulse.llm.cv import Cv, load_cv  # noqa: E402
+from rolepulse.llm.prompts import (  # noqa: E402
     TASK_COVER, TASK_FIT, build_cover_messages, build_fit_messages,
     prompt_version,
 )
 
 
-def write_cv(tmp, text="8 years Magento 2. Led a 40-person migration.") -> Path:
+def write_cv(tmp, text="8 years PHP / Laravel. Led a 40-person migration.") -> Path:
     path = Path(tmp) / "cv.md"
     path.write_text(text)
     return path
 
 
-def fit_reply(jobs, score=72, verdict="8 years Magento against their stack",
+def fit_reply(jobs, score=72, verdict="8 years PHP against their stack",
               gaps=("Kubernetes",)):
     rows = [{"id": i, "fit_score": score, "fit_verdict": verdict,
              "cv_gaps": list(gaps)} for i, _ in enumerate(jobs, start=1)]
@@ -472,7 +472,7 @@ def test_fit_scoring_populates_the_three_columns():
 
             assert status.fit_scored == 1
             assert job.fit_score == 72
-            assert job.fit_verdict.startswith("8 years Magento")
+            assert job.fit_verdict.startswith("8 years PHP")
             assert job.cv_gaps == ["Kubernetes"]
 
 
@@ -495,7 +495,7 @@ def test_editing_the_cv_invalidates_cached_fit_scores():
             e1.enrich([job], cv=first)
             assert job.fit_score == 40
 
-            edited = load_cv(write_cv(td, "new CV with far more Magento"))
+            edited = load_cv(write_cv(td, "new CV with far more Laravel"))
             again = build()
             e2 = LlmEnricher(settings(), repo, http=None)
             e2._client = FakeClient([fit_reply([again], score=88)])
@@ -542,19 +542,19 @@ def test_a_broken_fit_reply_leaves_the_job_reportable():
 def test_an_unscoreable_fit_is_none_not_zero():
     """0 is a verdict — "wrong role entirely" — and inventing one would be a
     lie about the CV."""
-    from jobhunt.llm.enrich import _clean_fit_row
+    from rolepulse.llm.enrich import _clean_fit_row
     assert _clean_fit_row({"fit_score": "unknown"})["fit_score"] is None
     assert _clean_fit_row({"fit_score": 0})["fit_score"] == 0
 
 
 def test_fit_scores_are_clamped_to_the_scale():
-    from jobhunt.llm.enrich import _clean_fit_row
+    from rolepulse.llm.enrich import _clean_fit_row
     assert _clean_fit_row({"fit_score": 900})["fit_score"] == 100
     assert _clean_fit_row({"fit_score": -5})["fit_score"] == 0
 
 
 def test_gaps_are_trimmed_to_a_short_list():
-    from jobhunt.llm.enrich import MAX_GAPS, _clean_fit_row
+    from rolepulse.llm.enrich import MAX_GAPS, _clean_fit_row
     row = _clean_fit_row({"fit_score": 50, "cv_gaps": [f"gap {n}" for n in range(20)]})
     assert len(row["cv_gaps"]) == MAX_GAPS
     # A model that returns one string instead of a list is not a failure.
@@ -564,7 +564,7 @@ def test_gaps_are_trimmed_to_a_short_list():
 # ── the priority sort ────────────────────────────────────────────────────────
 
 def test_fit_score_leads_the_sort_when_it_is_present():
-    from jobhunt.domain.scoring import priority_score, sort_jobs
+    from rolepulse.domain.scoring import priority_score, sort_jobs
     weak, strong = build(title="PHP Developer A"), build(title="PHP Developer B")
     weak.score, strong.score = 90, 10        # keywords say the opposite
     weak.fit_score, strong.fit_score = 20, 95
@@ -574,7 +574,7 @@ def test_fit_score_leads_the_sort_when_it_is_present():
 
 
 def test_a_job_without_a_fit_score_falls_back_to_its_keyword_rank():
-    from jobhunt.domain.scoring import effective_score, priority_score
+    from rolepulse.domain.scoring import effective_score, priority_score
     job = build()
     job.score = 60
     assert job.fit_score is None
@@ -583,7 +583,7 @@ def test_a_job_without_a_fit_score_falls_back_to_its_keyword_rank():
 
 def test_scored_and_unscored_jobs_sort_together_sensibly():
     """Existing rows have no fit score and must not all sink to the bottom."""
-    from jobhunt.domain.scoring import sort_jobs
+    from rolepulse.domain.scoring import sort_jobs
     unscored = build(title="PHP Developer old")
     unscored.score = 80                       # a strong keyword match
     poor_fit = build(title="PHP Developer new")
@@ -594,7 +594,7 @@ def test_scored_and_unscored_jobs_sort_together_sensibly():
 
 
 def test_the_sort_is_unchanged_when_nothing_has_a_fit_score():
-    from jobhunt.domain.scoring import sort_jobs
+    from rolepulse.domain.scoring import sort_jobs
     jobs = []
     for n, points in enumerate((10, 90, 50)):
         job = build(title=f"PHP Developer {n}")
@@ -694,7 +694,7 @@ def test_the_daily_cap_also_stops_fit_scoring():
 
 # ── per-track CVs ────────────────────────────────────────────────────────────
 
-from jobhunt.llm.cv import DEFAULT_SLUG, TRACK_SLUGS, CvSet, load_cv_set  # noqa: E402
+from rolepulse.llm.cv import DEFAULT_SLUG, TRACK_SLUGS, CvSet, load_cv_set  # noqa: E402
 
 
 def cv_dir_with(tmp, **files) -> Path:
@@ -707,10 +707,10 @@ def cv_dir_with(tmp, **files) -> Path:
 
 def test_each_track_gets_its_own_cv():
     with tempfile.TemporaryDirectory() as td:
-        d = cv_dir_with(td, magento="magento CV", php="php CV", devops="devops CV")
+        d = cv_dir_with(td, ai="ai CV", php="php CV", devops="devops CV")
         cvs = load_cv_set(d)
 
-        assert cvs.for_track("Magento 2").text == "magento CV"
+        assert cvs.for_track("AI Automation").text == "ai CV"
         assert cvs.for_track("PHP / Laravel").text == "php CV"
         assert cvs.for_track("DevOps").text == "devops CV"
 
@@ -719,7 +719,7 @@ def test_a_track_with_no_cv_is_never_given_another_tracks():
     """The whole reason for splitting them. A plausible 74 produced from the
     wrong document is worse than a blank."""
     with tempfile.TemporaryDirectory() as td:
-        cvs = load_cv_set(cv_dir_with(td, magento="magento CV", php="php CV"))
+        cvs = load_cv_set(cv_dir_with(td, php="php CV"))
         assert cvs.for_track("AI Automation") is None
         assert cvs.for_track("DevOps") is None
         assert "no ai.md" in cvs.missing_for("AI Automation")
@@ -727,8 +727,8 @@ def test_a_track_with_no_cv_is_never_given_another_tracks():
 
 def test_an_explicit_default_cv_covers_the_gaps():
     with tempfile.TemporaryDirectory() as td:
-        cvs = load_cv_set(cv_dir_with(td, magento="magento CV", default="general CV"))
-        assert cvs.for_track("Magento 2").text == "magento CV"
+        cvs = load_cv_set(cv_dir_with(td, php="php CV", default="general CV"))
+        assert cvs.for_track("PHP / Laravel").text == "php CV"
         assert cvs.for_track("DevOps").text == "general CV"
 
 
@@ -746,11 +746,11 @@ def test_a_single_cv_path_still_covers_every_track():
 
 def test_an_explicit_path_overrides_the_directory():
     with tempfile.TemporaryDirectory() as td:
-        d = cv_dir_with(td, magento="magento CV")
+        d = cv_dir_with(td, php="php CV")
         path = Path(td) / "override.md"
         path.write_text("override CV")
         cvs = load_cv_set(cv_dir=d, cv_path=path)
-        assert cvs.for_track("Magento 2").text == "override CV"
+        assert cvs.for_track("PHP / Laravel").text == "override CV"
 
 
 def test_an_empty_or_missing_directory_explains_itself():
@@ -761,7 +761,7 @@ def test_an_empty_or_missing_directory_explains_itself():
 
 
 def test_every_track_has_a_filename_safe_slug():
-    from jobhunt.domain.tracks import TRACKS
+    from rolepulse.domain.tracks import TRACKS
     assert set(TRACK_SLUGS) == set(TRACKS)
     for slug in TRACK_SLUGS.values():
         assert slug == slug.lower() and "/" not in slug and " " not in slug
@@ -776,17 +776,17 @@ def test_a_batch_never_mixes_two_cvs():
     """
     with tempfile.TemporaryDirectory() as td:
         with repo_in(td) as repo:
-            cvs = load_cv_set(cv_dir_with(td, magento="SENTINEL-ALPHA",
+            cvs = load_cv_set(cv_dir_with(td, devops="SENTINEL-ALPHA",
                                           php="SENTINEL-BETA"))
-            magento = build(title="Magento 2 Developer", body="magento 2 adobe commerce")
+            devops = build(title="DevOps Engineer", body="kubernetes terraform devops")
             php = build(title="Senior PHP Developer", body="php laravel")
 
             enricher = LlmEnricher(settings(batch_size=10), repo, http=None)
             enricher._client = FakeClient([
-                reply_for([magento, php], track="None", confidence=0.1),
-                fit_reply([magento]), fit_reply([php]),
+                reply_for([devops, php], track="None", confidence=0.1),
+                fit_reply([devops]), fit_reply([php]),
             ])
-            status = enricher.enrich([magento, php], cv=cvs)
+            status = enricher.enrich([devops, php], cv=cvs)
 
             assert status.fit_scored == 2
             # Two fit requests, not one, and each carried exactly one CV.
@@ -820,7 +820,7 @@ def test_unscored_jobs_are_counted_and_named():
 def test_two_cvs_get_two_cache_keys_for_one_job():
     """Otherwise re-running after moving a job between tracks would serve the
     score from the wrong CV."""
-    a = cache_key("fp", "m", 1, TASK_FIT, "digest-magento")
+    a = cache_key("fp", "m", 1, TASK_FIT, "digest-devops")
     b = cache_key("fp", "m", 1, TASK_FIT, "digest-php")
     assert a != b
 
@@ -828,10 +828,10 @@ def test_two_cvs_get_two_cache_keys_for_one_job():
 def test_the_cover_note_uses_the_track_s_own_cv():
     with tempfile.TemporaryDirectory() as td:
         with repo_in(td) as repo:
-            cvs = load_cv_set(cv_dir_with(td, magento="SENTINEL-ALPHA",
+            cvs = load_cv_set(cv_dir_with(td, devops="SENTINEL-ALPHA",
                                           php="SENTINEL-BETA"))
-            job = build(title="Magento 2 Developer", body="magento 2 adobe commerce")
-            job.track = "Magento 2"
+            job = build(title="DevOps Engineer", body="kubernetes terraform devops")
+            job.track = "DevOps"
 
             enricher = LlmEnricher(settings(), repo, http=None)
             enricher._client = FakeClient([json.dumps({"cover_note": "A. B. C."})])
@@ -844,18 +844,18 @@ def test_the_cover_note_uses_the_track_s_own_cv():
 def test_a_cover_note_for_a_track_with_no_cv_says_so():
     with tempfile.TemporaryDirectory() as td:
         with repo_in(td) as repo:
-            cvs = load_cv_set(cv_dir_with(td, magento="SENTINEL-ALPHA"))
+            cvs = load_cv_set(cv_dir_with(td, php="SENTINEL-ALPHA"))
             job = build(title="DevOps Engineer", body="kubernetes terraform devops")
             job.track = "DevOps"
             result = LlmEnricher(settings(), repo, None).cover_note(job, cvs)
             assert "no devops.md" in result.get("error", "")
 
 
-def test_the_real_cv_directory_covers_magento_and_php():
-    """The two CVs actually written for this project load and are distinct."""
+def test_the_real_cv_directory_covers_php_and_devops():
+    """The CVs actually written for this project load and are distinct."""
     cvs = load_cv_set(Path(__file__).resolve().parent.parent / "cv")
     if not cvs.loaded:
         return                                    # not present on a fresh clone
-    magento, php = cvs.for_track("Magento 2"), cvs.for_track("PHP / Laravel")
-    assert magento is not None and php is not None
-    assert magento.digest != php.digest
+    php, devops = cvs.for_track("PHP / Laravel"), cvs.for_track("DevOps")
+    assert php is not None and devops is not None
+    assert php.digest != devops.digest

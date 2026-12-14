@@ -1,13 +1,12 @@
-# jobhunt
+# rolepulse
 
 Multi-track job aggregator. Watches 17 job boards (including RemoteYeah) plus every company ATS
 board it discovers for itself, scores every posting
-against four career tracks, stores what it has seen in SQLite so nothing is
+against three career tracks, stores what it has seen in SQLite so nothing is
 ever reported twice, and pushes a CSV of the new matches to Telegram once a
 day.
 
-Tracks, in priority order: **Magento 2 / Adobe Commerce** → **PHP / Laravel** →
-**AI Automation** → **DevOps**.
+Tracks, in priority order: **PHP / Laravel** → **AI Automation** → **DevOps**.
 
 ---
 
@@ -20,8 +19,8 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 
 cp .env.example .env        # then fill in Telegram + Google Sheet values
-.venv/bin/python -m jobhunt doctor    # checks every integration at once
-.venv/bin/python -m jobhunt run
+.venv/bin/python -m rolepulse doctor    # checks every integration at once
+.venv/bin/python -m rolepulse run
 ```
 
 Open `output/jobs.html` for the readable report.
@@ -39,7 +38,7 @@ scoring rules can be tested without touching the network and a new job board
 can be added without opening any other file.
 
 ```
-jobhunt/
+rolepulse/
 ├── domain/            pure rules, zero I/O — the tuning surface
 │   ├── tracks.py        tracks, keyword weights, exclusions, region locks
 │   ├── filters.py       hard include/exclude gates
@@ -86,11 +85,10 @@ data/jobs.db           the dedupe index (gitignored)
 output/                jobs.html, jobs.csv, worklist.csv (gitignored)
 scripts/               run_daily.sh, install_timer.sh
 systemd/               the 10:00 timer and its service unit
-tests/                 217 tests, no network required
-legacy/                the original single-file v2 script, kept for reference
+tests/                 unit tests, no network required
 ```
 
-The flow is one line in [pipeline.py](jobhunt/pipeline.py):
+The flow is one line in [pipeline.py](rolepulse/pipeline.py):
 
 ```
 fetch → filter → score → dedupe → persist → sheet → notify
@@ -102,7 +100,7 @@ message reports what actually happened to it rather than what was intended.
 ### Adding a job board
 
 Write a class with a `fetch()` that returns `Job`s, then add it to `BOARDS`
-in [sources/__init__.py](jobhunt/sources/__init__.py). The dict key is the
+in [sources/__init__.py](rolepulse/sources/__init__.py). The dict key is the
 slug the board is switched on and off by. Nothing else changes.
 
 ```python
@@ -129,12 +127,12 @@ outage list.
 ### Switching boards on and off
 
 ```bash
-python3 -m jobhunt sources          # every board, and why any is off
+python3 -m rolepulse sources          # every board, and why any is off
 ```
 
 ```bash
-JOBHUNT_SOURCES=themuse,reddit      # allowlist — only these run
-JOBHUNT_DISABLE_SOURCES=reddit      # denylist — everything except these
+ROLEPULSE_SOURCES=themuse,reddit      # allowlist — only these run
+ROLEPULSE_DISABLE_SOURCES=reddit      # denylist — everything except these
 ```
 
 ### ATS board discovery
@@ -148,8 +146,8 @@ These boards are the highest-signal, least-competitive source there is, and
 they cost nothing to find.
 
 ```bash
-python3 -m jobhunt ats              # what has been found, and what it earned
-python3 -m jobhunt ats --all        # include retired boards
+python3 -m rolepulse ats              # what has been found, and what it earned
+python3 -m rolepulse ats --all        # include retired boards
 ```
 
 A board that has produced no scored match 30 days after it was found stops
@@ -186,8 +184,8 @@ roles to a paid API is exactly the cost this pipeline exists to avoid.
 The model does two jobs in one request, because they need the same input and
 the description is nearly all of the token cost:
 
-1. **Classify** into one of the four tracks, with a confidence. Below
-   `JOBHUNT_LLM_MIN_CONFIDENCE` the verdict is recorded but the keyword track
+1. **Classify** into one of the three tracks, with a confidence. Below
+   `ROLEPULSE_LLM_MIN_CONFIDENCE` the verdict is recorded but the keyword track
    is kept. The keyword Rank column stays populated either way, so the two can
    be compared.
 2. **Extract** Real location, Remote policy, Salary, Seniority and Visa /
@@ -200,26 +198,25 @@ Safety rails, all of them tested:
 
 - **Cached** under fingerprint + model + `PROMPT_VERSION`. A re-run never pays
   twice and never returns a different answer for the same job. Bump
-  `PROMPT_VERSION` in [prompts.py](jobhunt/llm/prompts.py) to invalidate.
+  `PROMPT_VERSION` in [prompts.py](rolepulse/llm/prompts.py) to invalidate.
 - **Strict JSON.** A reply that won't parse is retried once, then that batch
   falls back to keyword scoring and is logged. A malformed response never
   drops a job — neither does one that silently omits a posting.
-- **Daily spend cap** (`JOBHUNT_LLM_DAILY_CAP_USD`, default $1). On reaching
+- **Daily spend cap** (`ROLEPULSE_LLM_DAILY_CAP_USD`, default $1). On reaching
   it the LLM stops and the run finishes on keywords. The cap is enforced by
   summing a ledger of real costs returned by OpenRouter, so a crash can't lose
   the count. It can be overshot by at most one in-flight batch.
 
 ```bash
-python3 -m jobhunt llm --estimate --models   # before spending anything
+python3 -m rolepulse llm --estimate --models   # before spending anything
 ```
 
 ### CV fit scoring
 
 A third task, on the same batching, caching and cap. It needs **one CV per
-track** in `cv/`, named by slug — `magento.md`, `php.md`, `ai.md`,
-`devops.md`, plus an optional `default.md`. Without any, it stays off and the
-other two tasks carry on. `JOBHUNT_CV_PATH` overrides the lot with a single
-CV used for every track.
+track** in `cv/`, named by slug — `php.md`, `ai.md`, `devops.md`, plus an
+optional `default.md`. Without any, it stays off and the other two tasks carry
+on. `ROLEPULSE_CV_PATH` overrides the lot with a single CV used for every track.
 
 A track with no CV of its own is **not** scored against another track's. Those
 jobs go unscored and the run reports how many and why — a plausible-looking 74
@@ -243,10 +240,10 @@ Fit then leads the ordering. `priority_score()` uses the fit score when there
 is one and falls back to the decayed keyword Rank when there isn't, capped at
 100 so the two sit on one comparable scale — rows scored before you had a CV
 still sort where they should. Track grouping is unchanged: fit orders jobs
-*within* a track, it does not override the Magento-first priority.
+*within* a track, it does not override the track priority order.
 
 ```bash
-python3 -m jobhunt llm --fit-report          # is it calibrated, or all 70s?
+python3 -m rolepulse llm --fit-report          # is it calibrated, or all 70s?
 ```
 
 ### Cover notes
@@ -254,7 +251,7 @@ python3 -m jobhunt llm --fit-report          # is it calibrated, or all 70s?
 On demand, never automatically:
 
 ```bash
-python3 -m jobhunt llm --cover-note 5a8f29789a18d4a3   # the Fingerprint column
+python3 -m rolepulse llm --cover-note 5a8f29789a18d4a3   # the Fingerprint column
 ```
 
 Three sentences — what in the CV matches this role, one concrete number from
@@ -273,7 +270,7 @@ key written into it is refused with a warning rather than used.
 
 | Provider | Free tier | Notes |
 |---|---|---|
-| **theirstack** | 200 credits/month, 1/job | Technology filter — query Magento directly |
+| **theirstack** | 200 credits/month, 1/job | Technology filter — query specific stack slugs directly |
 | techmap | 1,000 jobs/month | jobdatafeeds.com |
 | jobspipe | free tier | |
 | loopcv | | LinkedIn, Indeed and Glassdoor in one call |
@@ -298,10 +295,10 @@ Three things stand between a bad provider and a bad run:
   outage. It warns at 80%.
 
 ```bash
-python3 -m jobhunt providers              # what is configured and what it has spent
-python3 -m jobhunt providers --dry-run    # the exact request, sent nowhere
-python3 -m jobhunt run --providers theirstack
-python3 -m jobhunt run --free-only
+python3 -m rolepulse providers              # what is configured and what it has spent
+python3 -m rolepulse providers --dry-run    # the exact request, sent nowhere
+python3 -m rolepulse run --providers theirstack
+python3 -m rolepulse run --free-only
 ```
 
 Every run ends with a provider table: state (ok / degraded / skipped /
@@ -345,7 +342,7 @@ run leaves a trace), `source_stats` (which board died, and when it started),
 `ats_boards` (the discovered company boards and what each has earned).
 
 ```bash
-python3 -m jobhunt stats     # totals by track and source, last 10 runs
+python3 -m rolepulse stats     # totals by track and source, last 10 runs
 ```
 
 ---
@@ -353,42 +350,42 @@ python3 -m jobhunt stats     # totals by track and source, last 10 runs
 ## Commands
 
 ```bash
-python3 -m jobhunt run                  # crawl, append to sheet, list matches
-python3 -m jobhunt run --notify         # ...and send the status report
-python3 -m jobhunt run --track magento  # one track only
-python3 -m jobhunt run --all            # include already-seen jobs
-python3 -m jobhunt run --min-score 15   # strong matches only
-python3 -m jobhunt run --per-track 50   # raise the per-track cap
-python3 -m jobhunt run --region any     # drop the US region filter
-python3 -m jobhunt run --max-age 7      # only jobs posted this week
-python3 -m jobhunt run --no-sheet       # skip the sheet sync
-python3 -m jobhunt run --no-export      # skip local html/csv files
-python3 -m jobhunt run --no-strict-filters  # disable strict language/W2/hybrid/state filters
+python3 -m rolepulse run                  # crawl, append to sheet, list matches
+python3 -m rolepulse run --notify         # ...and send the status report
+python3 -m rolepulse run --track php      # one track only
+python3 -m rolepulse run --all            # include already-seen jobs
+python3 -m rolepulse run --min-score 15   # strong matches only
+python3 -m rolepulse run --per-track 50   # raise the per-track cap
+python3 -m rolepulse run --region any     # drop the US region filter
+python3 -m rolepulse run --max-age 7      # only jobs posted this week
+python3 -m rolepulse run --no-sheet       # skip the sheet sync
+python3 -m rolepulse run --no-export      # skip local html/csv files
+python3 -m rolepulse run --no-strict-filters  # disable strict language/W2/hybrid/state filters
 
-python3 -m jobhunt sources              # every board, and why any is off
-python3 -m jobhunt llm --estimate       # dry-run LLM cost; sends nothing
-python3 -m jobhunt llm --models         # ...priced against several models
-python3 -m jobhunt llm --compare 20     # keyword track vs LLM track, side by side
-python3 -m jobhunt llm --status         # config, cache size, recent spend
-python3 -m jobhunt llm --fit-report     # fit distribution + top 10, one crawl
-python3 -m jobhunt llm --cover-note ID  # three sentences for one job, to stdout
-python3 -m jobhunt providers            # provider config and monthly budgets
-python3 -m jobhunt providers --dry-run  # the request each would send; spends nothing
-python3 -m jobhunt run --providers theirstack   # only this provider, this run
-python3 -m jobhunt run --free-only      # skip every paid provider
-python3 -m jobhunt ats                  # ATS boards the harvester found
-python3 -m jobhunt ats --all            # ...including retired ones
-python3 -m jobhunt sheets --check       # verify Google Sheet access
-python3 -m jobhunt stats                # what the database knows
-python3 -m jobhunt notify --verify      # check the bot token (getMe)
-python3 -m jobhunt notify --test        # send a test message
-python3 -m jobhunt notify --send-csv    # manually attach the current CSV
-python3 -m jobhunt check-ats lever:acme # verify an ATS board token
-python3 -m jobhunt migrate              # import a legacy seen_jobs.json
-python3 -m jobhunt reset                # clear the dedupe index
+python3 -m rolepulse sources              # every board, and why any is off
+python3 -m rolepulse llm --estimate       # dry-run LLM cost; sends nothing
+python3 -m rolepulse llm --models         # ...priced against several models
+python3 -m rolepulse llm --compare 20     # keyword track vs LLM track, side by side
+python3 -m rolepulse llm --status         # config, cache size, recent spend
+python3 -m rolepulse llm --fit-report     # fit distribution + top 10, one crawl
+python3 -m rolepulse llm --cover-note ID  # three sentences for one job, to stdout
+python3 -m rolepulse providers            # provider config and monthly budgets
+python3 -m rolepulse providers --dry-run  # the request each would send; spends nothing
+python3 -m rolepulse run --providers theirstack   # only this provider, this run
+python3 -m rolepulse run --free-only      # skip every paid provider
+python3 -m rolepulse ats                  # ATS boards the harvester found
+python3 -m rolepulse ats --all            # ...including retired ones
+python3 -m rolepulse sheets --check       # verify Google Sheet access
+python3 -m rolepulse stats                # what the database knows
+python3 -m rolepulse notify --verify      # check the bot token (getMe)
+python3 -m rolepulse notify --test        # send a test message
+python3 -m rolepulse notify --send-csv    # manually attach the current CSV
+python3 -m rolepulse check-ats lever:acme # verify an ATS board token
+python3 -m rolepulse migrate              # import a legacy seen_jobs.json
+python3 -m rolepulse reset                # clear the dedupe index
 ```
 
-Bare `python3 -m jobhunt` with no subcommand behaves like `run`.
+Bare `python3 -m rolepulse` with no subcommand behaves like `run`.
 
 ---
 
@@ -417,7 +414,7 @@ that can expire at 3am. That is what lets the 10:00 timer run unattended.
    `docs.google.com/spreadsheets/d/`**`THIS_LONG_STRING`**`/edit`
 6. **Share the sheet with the service account.** Open the JSON key, find
    `client_email` (it looks like
-   `jobhunt@my-project.iam.gserviceaccount.com`), and share the spreadsheet
+   `rolepulse@my-project.iam.gserviceaccount.com`), and share the spreadsheet
    with that address as **Editor**.
 
    *This step is the one everyone forgets. Without it every call returns 403 —
@@ -434,7 +431,7 @@ GOOGLE_SHEET_NAME=Jobs
 8. **Verify:**
 
 ```bash
-python3 -m jobhunt sheets --check
+python3 -m rolepulse sheets --check
 ```
 
 This prints the service account email, confirms access, and creates the tab
@@ -453,7 +450,7 @@ stages that fill them can do so without moving anything. `Provider` reads
 `free-scraper` for everything the crawler finds today; it is there to tell
 these apart from a paid feed later.
 
-`Priority` reads `APPLY TODAY` for any Magento role or anything ranked ≥85.
+`Priority` reads `APPLY TODAY` for anything ranked ≥85.
 `Fingerprint` is the dedupe key — keep it if you ever want to re-sync, or just
 hide the column.
 
@@ -465,7 +462,7 @@ rewritten, and if that snapshot can't be written the migration doesn't run.
 
 Because deduplication is driven by the database rather than the sheet,
 **deleting a row will not bring that job back** on the next run. To force a
-job to reappear, clear its fingerprint from the database (`jobhunt reset`
+job to reappear, clear its fingerprint from the database (`rolepulse reset`
 clears everything).
 
 ---
@@ -491,21 +488,21 @@ TELEGRAM_CHAT_IDS=12345678,-100987654321
 5. Verify, then test:
 
 ```bash
-python3 -m jobhunt notify --verify
-python3 -m jobhunt notify --test
+python3 -m rolepulse notify --verify
+python3 -m rolepulse notify --test
 ```
 
 ### What the daily message looks like
 
 ```
-🟢 jobhunt — 2 new jobs
+🟢 rolepulse — 2 new jobs
 
 📄 Sheet: updated — 2 rows appended
 Open the sheet →
 
-Magento 2 1 · DevOps 1
+PHP / Laravel 1 · DevOps 1
 
-• PHP Magento Backend Developer
+• Senior PHP / Laravel Backend Developer
    TDot Digital · 72 · 7d
 • Senior DevOps (AWS)
    Acme · 116 · 2d
@@ -525,7 +522,7 @@ reports the send as skipped.
 To send a CSV by hand anyway:
 
 ```bash
-python3 -m jobhunt notify --send-csv
+python3 -m rolepulse notify --send-csv
 ```
 
 ---
@@ -543,10 +540,10 @@ A **systemd user timer**, installed by:
 next boot rather than being skipped.
 
 ```bash
-systemctl --user list-timers jobhunt.timer   # when it next runs
-systemctl --user start jobhunt.service       # run it right now
-journalctl --user -u jobhunt -f              # follow the logs
-journalctl --user -u jobhunt -n 50           # last run's output
+systemctl --user list-timers rolepulse.timer   # when it next runs
+systemctl --user start rolepulse.service       # run it right now
+journalctl --user -u rolepulse -f              # follow the logs
+journalctl --user -u rolepulse -n 50           # last run's output
 ```
 
 **One caveat:** user timers only fire while you have an active login session.
@@ -571,20 +568,19 @@ systemd timer does not.
 
 ## Tuning what counts as a match
 
-Everything is in [jobhunt/domain/tracks.py](jobhunt/domain/tracks.py) — pure
+Everything is in [rolepulse/domain/tracks.py](rolepulse/domain/tracks.py) — pure
 data, no I/O.
 
-- `TRACKS[name]["priority"]` — multiplies the score. Magento's `3.0` is what
-  makes it win ties by design.
+- `TRACKS[name]["priority"]` — multiplies the score. PHP / Laravel's `2.0` is
+  what ranks it highest among the tracks.
 - `TRACKS[name]["core"]` — at least one must appear or the track doesn't apply
-  at all. This gate is why "product catalog" alone no longer lands a job in the
-  Magento track.
+  at all.
 - `TRACKS[name]["keywords"]` — weights. A hit in the **title** counts double.
 - `UNIVERSAL_BONUS` — applied to every track (remote, seniority, US signals).
 - `EXCLUDE` / `NEGATIVE_TITLE` — instant disqualifiers. A non-engineering title
   is rejected outright, because penalising after the priority multiplier was
-  too weak to stop an "Office Assistant" at an e-commerce agency scoring 39 on
-  the ×3.0 Magento track.
+  too weak to stop an "Office Assistant" at an e-commerce agency scoring high on
+  weighted tracks.
 
 Ranking is match quality **decayed by age** — a perfect match from five weeks
 ago ranks below a good match from this morning. Compare scores only *within* a
@@ -594,26 +590,26 @@ Add ATS boards (highest signal, lowest competition) to `.env` after verifying
 the token:
 
 ```bash
-python3 -m jobhunt check-ats greenhouse:someshop
+python3 -m rolepulse check-ats greenhouse:someshop
 ```
 
 ### RemoteYeah & strict filters
 
-`jobhunt/sources/remoteyeah.py` scrapes `remoteyeah.com/remote-<role>-jobs`
+`rolepulse/sources/remoteyeah.py` scrapes `remoteyeah.com/remote-<role>-jobs`
 using `curl_cffi` (`chrome120` TLS impersonation), extracts schema.org
 `JobPosting` JSON-LD (exact `datePosted`, `applicantLocationRequirements`,
 `jobLocationType`, `employmentType`, `skills`, and `description`) with HTML
 fallbacks, and stops pagination once it hits a URL already stored in SQLite.
 
 Configure via `.env`:
-- `JOBHUNT_REMOTEYEAH_ROLES` (default: `PHP,Laravel,DevOps Engineer,Machine Learning`)
-- `JOBHUNT_REMOTEYEAH_MAX_PAGES` (default: `3`, `0` = unlimited)
-- `JOBHUNT_REMOTEYEAH_DELAY` (default: `1.0` seconds between requests)
-- `JOBHUNT_STRICT_FILTERS` (default: `1`; disable per-run with `--no-strict-filters`)
+- `ROLEPULSE_REMOTEYEAH_ROLES` (default: `PHP,Laravel,DevOps Engineer,Machine Learning`)
+- `ROLEPULSE_REMOTEYEAH_MAX_PAGES` (default: `3`, `0` = unlimited)
+- `ROLEPULSE_REMOTEYEAH_DELAY` (default: `1.0` seconds between requests)
+- `ROLEPULSE_STRICT_FILTERS` (default: `1`; disable per-run with `--no-strict-filters`)
 
-When strict filters are enabled (`jobhunt/domain/filters.py`), postings are also
+When strict filters are enabled (`rolepulse/domain/filters.py`), postings are also
 checked against conservative rules ported from RemoteYeah:
-- **Location & work-mode**: excludes non-`TELECOMMUTE` `jobLocationType`, hybrid/on-site descriptions (unless "or fully remote" / "remote/hybrid" is offered), non-US title regions, and (when `JOBHUNT_REGION=us`) non-US locations or US state restrictions excluding Illinois.
+- **Location & work-mode**: excludes non-`TELECOMMUTE` `jobLocationType`, hybrid/on-site descriptions (unless "or fully remote" / "remote/hybrid" is offered), non-US title regions, and (when `ROLEPULSE_REGION=us`) non-US locations or US state restrictions excluding Illinois.
 - **Language**: excludes postings requiring non-English fluency or written primarily in French, Spanish, German, or Portuguese (while allowing "nice to have" / "a plus").
 - **Employment type**: excludes explicit W2-only, direct-hire, or permanent-employee roles while allowing contract, 1099/C2C, and general full-time roles.
 

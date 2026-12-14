@@ -3,7 +3,7 @@ requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "jobhunt"
+name = "rolepulse"
 version = "3.0.0"
 description = "Multi-track job aggregator with SQLite dedupe, Google Sheets sync and Telegram reports"
 requires-python = ">=3.10"
@@ -18,17 +18,17 @@ dependencies = [
 providers = ["pyyaml>=6.0"]
 dev = ["pytest>=8.0"]
 
-# Installing the project gives a `jobhunt` entry point on PATH. Prefer it over
-# `python -m jobhunt`: console scripts do NOT put the current directory on
+# Installing the project gives a `rolepulse` entry point on PATH. Prefer it over
+# `python -m rolepulse`: console scripts do NOT put the current directory on
 # sys.path, so the command always resolves to the installed package. Running
-# `python -m jobhunt` from a directory that happens to contain a jobhunt/
+# `python -m rolepulse` from a directory that happens to contain a rolepulse/
 # folder silently imports that copy instead, and every path derived from the
 # package location then points at the wrong tree.
 [project.scripts]
-jobhunt = "jobhunt.cli:main"
+rolepulse = "rolepulse.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["jobhunt*"]
+include = ["rolepulse*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

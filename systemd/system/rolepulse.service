@@ -1,5 +1,5 @@
 [Unit]
-Description=jobhunt — daily multi-track job crawl
+Description=rolepulse — daily multi-track job crawl
 Documentation=file://@INSTALL_DIR@/DEPLOY.md
 # The crawl is useless without DNS; wait for real connectivity.
 After=network-online.target
@@ -10,9 +10,9 @@ Type=oneshot
 User=@RUN_USER@
 Group=@RUN_USER@
 WorkingDirectory=@INSTALL_DIR@
-# Console script, not `python -m jobhunt`: the latter puts the working
+# Console script, not `python -m rolepulse`: the latter puts the working
 # directory on sys.path and would import a stray checkout instead.
-ExecStart=@INSTALL_DIR@/.venv/bin/jobhunt run --notify
+ExecStart=@INSTALL_DIR@/.venv/bin/rolepulse run --notify
 TimeoutStartSec=20min
 
 # A board outage or DNS hiccup at exactly 10:00 shouldn't cost a whole day.
@@ -21,7 +21,7 @@ RestartSec=5min
 
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=jobhunt
+SyslogIdentifier=rolepulse
 
 # ── Hardening ────────────────────────────────────────────────────────────────
 # The process needs outbound HTTPS and write access to three directories.

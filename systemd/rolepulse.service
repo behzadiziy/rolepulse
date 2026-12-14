@@ -1,5 +1,5 @@
 [Unit]
-Description=jobhunt — daily multi-track job crawl
+Description=rolepulse — daily multi-track job crawl
 Documentation=file://@PROJECT_DIR@/README.md
 # The crawl is useless without DNS; wait for real connectivity, not just for
 # the network stack to exist.
@@ -18,7 +18,7 @@ RestartSec=5min
 
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=jobhunt
+SyslogIdentifier=rolepulse
 
 [Install]
 WantedBy=default.target

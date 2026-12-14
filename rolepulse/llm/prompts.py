@@ -31,7 +31,7 @@ PROMPT_VERSION = PROMPT_VERSIONS[TASK]
 def prompt_version(task: str) -> int:
     return PROMPT_VERSIONS.get(task, 1)
 
-TRACKS = ("Magento 2", "PHP / Laravel", "AI Automation", "DevOps")
+TRACKS = ("PHP / Laravel", "AI Automation", "DevOps")
 NONE_TRACK = "None"
 
 REMOTE_POLICIES = ("Remote", "Hybrid", "On-site", "Unclear")
@@ -54,7 +54,6 @@ _INSTRUCTIONS = """\
 For each numbered posting below, do two things.
 
 1. CLASSIFY it into exactly one of these tracks:
-   - "Magento 2"      Magento / Adobe Commerce / Mage-OS / Hyvä work
    - "PHP / Laravel"  general PHP, Laravel or Symfony backend work
    - "AI Automation"  building with LLMs, RAG, agents, or workflow automation
    - "DevOps"         infrastructure, Kubernetes, CI/CD, SRE, platform work
@@ -163,7 +162,7 @@ Also give:
 
   fit_verdict  ONE line, under 140 characters, saying why that score. Name
                the specific thing that decided it. Not "good match for this
-               role" — say "8 years Magento 2 against their Adobe Commerce
+               role" — say "8 years PHP/Laravel against their Symfony
                requirement, but no AWS".
   cv_gaps      Up to 4 very short items, each naming something the posting
                requires that the CV does not evidence. Use [] when the CV
@@ -172,7 +171,7 @@ Also give:
 Reply with exactly this JSON object, keeping the numeric ids you were given:
 
 {"results": [{"id": 1, "fit_score": 72,
-  "fit_verdict": "8 years Magento 2 matches their Adobe Commerce stack; no Kubernetes experience shown",
+  "fit_verdict": "8 years PHP/Laravel matches their backend stack; no Kubernetes experience shown",
   "cv_gaps": ["Kubernetes", "AWS at scale"]}]}
 """
 

@@ -11,21 +11,21 @@ from xml.etree import ElementTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from jobhunt.config import Settings  # noqa: E402
-from jobhunt.models import FREE_SCRAPER  # noqa: E402
-from jobhunt.sources import BOARDS, PROVIDERS, enabled, skipped_sources  # noqa: E402
-from jobhunt.sources.adzuna import Adzuna  # noqa: E402
-from jobhunt.sources.ats_extra import Personio, Recruitee, SmartRecruiters  # noqa: E402
-from jobhunt.sources.discovery import (  # noqa: E402
+from rolepulse.config import Settings  # noqa: E402
+from rolepulse.models import FREE_SCRAPER  # noqa: E402
+from rolepulse.sources import BOARDS, PROVIDERS, enabled, skipped_sources  # noqa: E402
+from rolepulse.sources.adzuna import Adzuna  # noqa: E402
+from rolepulse.sources.ats_extra import Personio, Recruitee, SmartRecruiters  # noqa: E402
+from rolepulse.sources.discovery import (  # noqa: E402
     MAX_VALIDATIONS_PER_RUN, discover, harvest_tokens, validate,
 )
-from jobhunt.sources.findwork import Findwork  # noqa: E402
-from jobhunt.sources.landingjobs import LandingJobs  # noqa: E402
-from jobhunt.sources.reddit import SUBREDDITS, Reddit  # noqa: E402
-from jobhunt.sources.themuse import TheMuse  # noqa: E402
-from jobhunt.sources.usajobs import USAJobs  # noqa: E402
-from jobhunt.sources.workingnomads import WorkingNomads  # noqa: E402
-from jobhunt.storage.repository import JobRepository  # noqa: E402
+from rolepulse.sources.findwork import Findwork  # noqa: E402
+from rolepulse.sources.landingjobs import LandingJobs  # noqa: E402
+from rolepulse.sources.reddit import SUBREDDITS, Reddit  # noqa: E402
+from rolepulse.sources.themuse import TheMuse  # noqa: E402
+from rolepulse.sources.usajobs import USAJobs  # noqa: E402
+from rolepulse.sources.workingnomads import WorkingNomads  # noqa: E402
+from rolepulse.storage.repository import JobRepository  # noqa: E402
 
 
 class FakeClient:
@@ -245,15 +245,15 @@ def test_smartrecruiters_builds_the_public_posting_url():
 
 def test_recruitee_joins_description_and_requirements():
     payload = {"offers": [{
-        "title": "Magento Developer", "company_name": "Acme",
-        "careers_url": "https://acme.recruitee.com/o/magento",
+        "title": "Laravel Developer", "company_name": "Acme",
+        "careers_url": "https://acme.recruitee.com/o/laravel",
         "city": "Berlin", "country": "DE",
-        "description": "run our shop", "requirements": "magento 2 adobe commerce",
+        "description": "run our shop", "requirements": "php 8 laravel symfony",
         "published_at": "2026-08-01",
     }]}
     [job] = Recruitee(FakeClient([payload]), "acme").fetch()
     # Requirements is where the keywords live; dropping it loses the match.
-    assert "magento 2" in job.description
+    assert "laravel" in job.description
     assert job.location == "Berlin, DE"
 
 

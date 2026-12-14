@@ -1,8 +1,9 @@
 """TheirStack — the one that matters.
 
 Its selling point here is the technology filter: asking for postings that
-mention Magento specifically is far better targeting than any keyword crawl,
-and on a 200-credit free tier targeting is the whole game.
+mention target technologies (PHP, Laravel, Kubernetes) specifically is far better
+targeting than any keyword crawl, and on a 200-credit free tier targeting is
+the whole game.
 
 Credits are charged per job returned, so `limit` is not a convenience — it is
 the spend control. The runner's allowance is passed straight through to it.

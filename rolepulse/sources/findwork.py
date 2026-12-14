@@ -5,7 +5,7 @@ from .base import PartialFetchMixin
 from .keyed import KeyedSource
 
 API = "https://findwork.dev/api/jobs/"
-SEARCHES = ("php", "magento", "devops", "python")
+SEARCHES = ("php", "laravel", "devops", "python")
 
 
 class Findwork(KeyedSource, PartialFetchMixin):

@@ -1,4 +1,4 @@
-"""jobhunt — multi-track job aggregator with durable duplicate suppression.
+"""rolepulse — multi-track job aggregator with durable duplicate suppression.
 
 Layering (each layer only imports from the ones above it):
 

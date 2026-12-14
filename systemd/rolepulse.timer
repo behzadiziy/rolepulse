@@ -1,16 +1,16 @@
 [Unit]
-Description=Run jobhunt every day at 10:00
+Description=Run rolepulse every day at 10:00
 Documentation=man:systemd.timer(5)
 
 [Timer]
 OnCalendar=*-*-* 10:00:00
 # Catch up on a run missed while the machine was off or asleep.
 Persistent=true
-# Spread the load a little so every jobhunt install doesn't hit the boards
+# Spread the load a little so every rolepulse install doesn't hit the boards
 # at the same second.
 RandomizedDelaySec=120
 AccuracySec=1min
-Unit=jobhunt.service
+Unit=rolepulse.service
 
 [Install]
 WantedBy=timers.target

@@ -19,14 +19,14 @@
 #   paid                 false exempts it from --free-only
 #   options              passed to the provider; see each block
 #
-# Check what would run:  python3 -m jobhunt providers
+# Check what would run:  python3 -m rolepulse providers
 
 providers:
 
   # ── TheirStack — the important one ─────────────────────────────────────────
   # Free tier: 200 credits/month, 1 credit per job returned.
   # Its technology filter is the reason it is first: asking for postings that
-  # actually mention Magento beats any amount of keyword crawling.
+  # actually mention target stack slugs beats any amount of keyword crawling.
   theirstack:
     enabled: true
     api_key_env: THEIRSTACK_API_KEY
@@ -37,8 +37,8 @@ providers:
     priority: 1
     paid: true
     options:
-      # TheirStack technology slugs. "magento" is the one you want.
-      technology: [magento]
+      # TheirStack technology slugs.
+      technology: [php, laravel, kubernetes]
       posted_within_days: 7
       countries: [US]
       # Never more than max_credits_per_run, whatever this says.

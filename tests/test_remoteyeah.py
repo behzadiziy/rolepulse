@@ -7,18 +7,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from jobhunt.config import Settings  # noqa: E402
-from jobhunt.domain import filters  # noqa: E402
-from jobhunt.domain.scoring import enrich  # noqa: E402
-from jobhunt.models import make_job  # noqa: E402
-from jobhunt.sources import BOARDS, build_sources, enabled  # noqa: E402
-from jobhunt.sources.remoteyeah import (  # noqa: E402
+from rolepulse.config import Settings  # noqa: E402
+from rolepulse.domain import filters  # noqa: E402
+from rolepulse.domain.scoring import enrich  # noqa: E402
+from rolepulse.models import make_job  # noqa: E402
+from rolepulse.sources import BOARDS, build_sources, enabled  # noqa: E402
+from rolepulse.sources.remoteyeah import (  # noqa: E402
     RemoteYeah,
     extract_job_data,
     job_id_from_url,
     parse_listing_html,
 )
-from jobhunt.storage.repository import JobRepository  # noqa: E402
+from rolepulse.storage.repository import JobRepository  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -167,7 +167,7 @@ def test_fetch_builds_jobs_and_stops_paginating_at_known_url():
 def test_redirected_role_is_logged_and_other_roles_continue(caplog):
     worldwide_html = fixture_html("job_worldwide.html")
     client = FakeHttp({
-        "https://remoteyeah.com/remote-magento-jobs": FakeResponse(
+        "https://remoteyeah.com/remote-nonexistent-jobs": FakeResponse(
             302, "", headers={"Location": "https://remoteyeah.com"}
         ),
         "https://remoteyeah.com/remote-devops-engineer-jobs": FakeResponse(200, LISTING_PAGE_2),
@@ -175,7 +175,7 @@ def test_redirected_role_is_logged_and_other_roles_continue(caplog):
     })
     source = RemoteYeah(
         client,
-        roles=["Magento", "DevOps Engineer"],
+        roles=["NonExistent", "DevOps Engineer"],
         max_pages=2,
         delay=0,
         use_impersonate=False,
@@ -184,7 +184,7 @@ def test_redirected_role_is_logged_and_other_roles_continue(caplog):
     with caplog.at_level(logging.ERROR):
         jobs = source.fetch()
 
-    assert "Role 'Magento' has no RemoteYeah category page" in caplog.text
+    assert "Role 'NonExistent' has no RemoteYeah category page" in caplog.text
     assert [j.url for j in jobs] == ["https://remoteyeah.com/jobs/remote-devops-engineer-d"]
 
 

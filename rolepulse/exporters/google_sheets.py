@@ -1,7 +1,7 @@
 """Google Sheets sync — appends each day's new jobs to per-track tabs.
 
-Jobs are routed to one of four tabs based on their track: AI Automation,
-PHP / Laravel, Magento 2, and DevOps. Each tab has its own header, schema
+Jobs are routed to one of three tabs based on their track: PHP / Laravel,
+AI Automation, and DevOps. Each tab has its own header, schema
 migration, and append logic.
 
 Append-only by design. The sheet doubles as an application tracker: the
@@ -75,7 +75,6 @@ DEFAULT_STATUS = "Not started"
 # Tab names for each track. The keys are the track names from tracks.py;
 # the values are used as Google Sheets tab titles.
 TAB_NAMES: dict[str, str] = {
-    "Magento 2": "Magento 2",
     "PHP / Laravel": "PHP / Laravel",
     "AI Automation": "AI Automation",
     "DevOps": "DevOps",
@@ -83,7 +82,6 @@ TAB_NAMES: dict[str, str] = {
 
 # Accent colors for sheet tabs in Google Sheets RGB format (0.0 to 1.0)
 TAB_COLORS: dict[str, dict[str, float]] = {
-    "Magento 2": {"red": 0.95, "green": 0.39, "blue": 0.13},       # Magento Orange (#F26322)
     "PHP / Laravel": {"red": 0.39, "green": 0.40, "blue": 0.95},   # Indigo (#6366F1)
     "AI Automation": {"red": 0.06, "green": 0.73, "blue": 0.51},   # Emerald Green (#10B981)
     "DevOps": {"red": 0.01, "green": 0.52, "blue": 0.78},          # Sky Blue (#0284C7)
@@ -605,7 +603,7 @@ class GoogleSheetsSync:
     @staticmethod
     def _row(job: Job) -> list:
         rank = round(effective_score(job))
-        urgent = "APPLY TODAY" if (job.track == "Magento 2" or rank >= URGENT_RANK) else ""
+        urgent = "APPLY TODAY" if rank >= URGENT_RANK else ""
         # Keyed by name and projected through COLUMNS rather than written out
         # positionally. Half the row is now placeholders, and a positional
         # list is one miscounted "" away from putting every value that

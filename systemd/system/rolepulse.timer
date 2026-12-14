@@ -1,5 +1,5 @@
 [Unit]
-Description=Run jobhunt every day at 10:00
+Description=Run rolepulse every day at 10:00
 Documentation=man:systemd.timer(5)
 
 [Timer]
@@ -13,7 +13,7 @@ Persistent=true
 # Don't hit every job board at the same second as everyone else.
 RandomizedDelaySec=180
 AccuracySec=1min
-Unit=jobhunt.service
+Unit=rolepulse.service
 
 [Install]
 WantedBy=timers.target

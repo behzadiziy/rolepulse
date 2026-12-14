@@ -57,7 +57,7 @@ def write_worklist(jobs: list[Job], path: Path) -> Path:
             for job in [j for j in jobs if j.track == track]:
                 counter += 1
                 rank = round(effective_score(job))
-                urgent = "APPLY TODAY" if (track == "Magento 2" or rank >= URGENT_THRESHOLD) else ""
+                urgent = "APPLY TODAY" if rank >= URGENT_THRESHOLD else ""
                 writer.writerow([
                     posted_date(job), date_accuracy(job),
                     urgent or str(counter), track, rank, job.age_label,

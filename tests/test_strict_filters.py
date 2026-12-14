@@ -8,15 +8,15 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from jobhunt.common.dates import parse_date, parse_relative  # noqa: E402
-from jobhunt.domain import filters  # noqa: E402
-from jobhunt.domain.filters import (  # noqa: E402
+from rolepulse.common.dates import parse_date, parse_relative  # noqa: E402
+from rolepulse.domain import filters  # noqa: E402
+from rolepulse.domain.filters import (  # noqa: E402
     check_employment,
     check_language,
     check_location,
     exclusion_reasons,
 )
-from jobhunt.models import Job, make_job  # noqa: E402
+from rolepulse.models import Job, make_job  # noqa: E402
 
 NOW = datetime(2026, 11, 19, 12, 0, tzinfo=timezone.utc)
 

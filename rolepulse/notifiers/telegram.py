@@ -68,7 +68,7 @@ class TelegramNotifier:
         if not self.settings.configured:
             return NotificationReport(skipped_reason=_missing_config())
         return self._broadcast(
-            "<b>jobhunt</b>\nTest message — the bot is wired up correctly."
+            "<b>rolepulse</b>\nTest message — the bot is wired up correctly."
         )
 
     def send_document(self, caption: str, path: Path) -> NotificationReport:
@@ -141,11 +141,11 @@ class TelegramNotifier:
     def _headline(status: RunStatus) -> str:
         sheets = status.sheets
         if sheets and any(s.enabled and not s.ok for s in sheets):
-            return f"🔴 <b>jobhunt — sheet update FAILED</b>"
+            return f"🔴 <b>rolepulse — sheet update FAILED</b>"
         if not status.found_new:
-            return "⚪️ <b>jobhunt — no new jobs today</b>"
+            return "⚪️ <b>rolepulse — no new jobs today</b>"
         plural = "s" if status.new_count != 1 else ""
-        return f"🟢 <b>jobhunt — {status.new_count} new job{plural}</b>"
+        return f"🟢 <b>rolepulse — {status.new_count} new job{plural}</b>"
 
     @staticmethod
     def _sheet_lines(status: RunStatus) -> list[str]:

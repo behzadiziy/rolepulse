@@ -11,29 +11,10 @@ Each track defines:
 """
 
 TRACKS: dict[str, dict] = {
-    "Magento 2": {
-        "priority": 3.0,
-        # Body matching stays on: Magento roles are rare enough that recall
-        # matters more than precision, and a Magento mention in a description
-        # is a genuine signal rather than boilerplate.
-        "core_in_title": False,
-        # Without the core gate, "product catalog" or "shopify plus" alone
-        # leaked unrelated e-commerce roles into the top-priority track.
-        "core": [
-            "magento", "magento 2", "magento2", "adobe commerce",
-            "mage-os", "openmage", "hyva", "hyvä",
-        ],
-        "keywords": {
-            "magento": 6, "magento 2": 8, "adobe commerce": 7, "magento2": 8,
-            "mage-os": 6, "openmage": 5, "hyva": 5, "hyvä": 5,
-            "luma": 3, "vehicle fitment": 4, "product catalog": 2,
-            "bigcommerce": 2, "shopware": 3, "shopify plus": 2,
-        },
-    },
     "PHP / Laravel": {
         "priority": 2.0,
-        # Body matching stays on for the same reason as Magento — these roles
-        # are scarce and a missed match costs more than a loose one.
+        # Body matching stays on: PHP/Laravel roles are scarce and a missed match
+        # costs more than a loose one.
         "core_in_title": False,
         "core": ["php", "laravel", "symfony"],
         "keywords": {
@@ -107,7 +88,6 @@ TRACKS: dict[str, dict] = {
 TRACK_ORDER: list[str] = list(TRACKS)
 
 TRACK_COLOR = {
-    "Magento 2": "#b8460e",
     "PHP / Laravel": "#4a5cb8",
     "AI Automation": "#6b3fa0",
     "DevOps": "#1a7f4f",
@@ -159,8 +139,8 @@ DACH_TITLE_MARKERS = [
 
 # Non-engineering titles. Disqualifying outright rather than penalised:
 # a penalty applied after the track priority multiplier is too weak to matter.
-# An "Office Assistant" at an e-commerce agency still scored 39 on the x3.0
-# Magento track before this was made a hard reject.
+# An "Office Assistant" at an e-commerce agency still scored high on weighted
+# tracks before this was made a hard reject.
 NEGATIVE_TITLE = [
     "assistant", "coordinator", "recruiter", "sales", "account manager",
     "customer support", "customer success", "marketing", "content writer",
@@ -189,7 +169,7 @@ for _track in TRACKS.values():
 
 
 def resolve_track(name: str) -> str | None:
-    """Map a CLI shorthand ('magento', 'php', 'ai', 'devops') to a track key."""
+    """Map a CLI shorthand ('php', 'ai', 'devops') to a track key."""
     key = (name or "").strip().lower()
     if not key:
         return None

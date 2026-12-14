@@ -1,4 +1,4 @@
-# JobHunt — Project Documentation
+# RolePulse — Project Documentation
 
 A **Python-based job-scraping pipeline** that aggregates listings from 20+ job boards, enriches them with LLM-powered analysis, scores and filters by relevance, and delivers results via Telegram notifications, Google Sheets, CSV, and HTML reports.
 
@@ -105,9 +105,9 @@ flowchart TB
 
 ```
 jobCrawler/
-├── jobhunt/                       # Main Python package
+├── rolepulse/                       # Main Python package
 │   ├── __init__.py                # Package init — version & public API
-│   ├── __main__.py                # Entry point: python -m jobhunt
+│   ├── __main__.py                # Entry point: python -m rolepulse
 │   ├── cli.py                     # Typer-based CLI with 10+ commands
 │   ├── config.py                  # Centralised configuration from .env
 │   ├── models.py                  # Pydantic data models (Job, etc.)
@@ -190,7 +190,6 @@ jobCrawler/
 ├── cv/                            # CV/resume files
 ├── logs/                          # Application logs
 ├── output/                        # Generated reports
-├── legacy/                        # Archived v2 codebase
 ├── scripts/                       # Deployment scripts
 ├── systemd/                       # Systemd service/timer units
 ├── tests/                         # Test suite (7 modules)
@@ -205,7 +204,7 @@ jobCrawler/
 
 ## Data Models
 
-Defined in [`models.py`](file:///home/behzad/Projects/jobCrawler/jobhunt/models.py):
+Defined in [`models.py`](file:///home/behzad/Projects/jobCrawler/rolepulse/models.py):
 
 ### `Job` (Pydantic BaseModel)
 
@@ -244,7 +243,7 @@ Tracks pipeline run metrics: jobs fetched, enriched, exported, errors, duration,
 
 ## Configuration System
 
-Configuration is managed through [`config.py`](file:///home/behzad/Projects/jobCrawler/jobhunt/config.py) which loads settings from environment variables (`.env` file via `python-dotenv`).
+Configuration is managed through [`config.py`](file:///home/behzad/Projects/jobCrawler/rolepulse/config.py) which loads settings from environment variables (`.env` file via `python-dotenv`).
 
 ### Key configuration areas:
 
@@ -266,7 +265,7 @@ Configuration is managed through [`config.py`](file:///home/behzad/Projects/jobC
 
 ## Sources — Job Board Adapters
 
-All sources inherit from the abstract base class [`JobSource`](file:///home/behzad/Projects/jobCrawler/jobhunt/sources/base.py) and implement a `fetch(keywords, location, ...) -> list[Job]` method.
+All sources inherit from the abstract base class [`JobSource`](file:///home/behzad/Projects/jobCrawler/rolepulse/sources/base.py) and implement a `fetch(keywords, location, ...) -> list[Job]` method.
 
 ### Source Hierarchy
 
@@ -311,7 +310,7 @@ classDiagram
 
 ### Source Registry & Discovery
 
-The [`discovery.py`](file:///home/behzad/Projects/jobCrawler/jobhunt/sources/discovery.py) module auto-discovers source classes at import time by scanning the `sources/` package. The [`__init__.py`](file:///home/behzad/Projects/jobCrawler/jobhunt/sources/__init__.py) exposes a `get_sources(config) -> list[JobSource]` factory that instantiates enabled sources based on config.
+The [`discovery.py`](file:///home/behzad/Projects/jobCrawler/rolepulse/sources/discovery.py) module auto-discovers source classes at import time by scanning the `sources/` package. The [`__init__.py`](file:///home/behzad/Projects/jobCrawler/rolepulse/sources/__init__.py) exposes a `get_sources(config) -> list[JobSource]` factory that instantiates enabled sources based on config.
 
 ### Supported Sources
 
@@ -341,16 +340,16 @@ The [`discovery.py`](file:///home/behzad/Projects/jobCrawler/jobhunt/sources/dis
 
 ## Providers — Multi-Source Orchestration
 
-The providers layer ([`jobhunt/providers/`](file:///home/behzad/Projects/jobCrawler/jobhunt/providers)) orchestrates fetching jobs from multiple sources and manages configuration from [`providers.yaml`](file:///home/behzad/Projects/jobCrawler/providers.yaml).
+The providers layer ([`rolepulse/providers/`](file:///home/behzad/Projects/jobCrawler/rolepulse/providers)) orchestrates fetching jobs from multiple sources and manages configuration from [`providers.yaml`](file:///home/behzad/Projects/jobCrawler/providers.yaml).
 
 ### Key Components
 
-- **[`BaseProvider`](file:///home/behzad/Projects/jobCrawler/jobhunt/providers/base.py)**: Abstract class defining the provider interface (`fetch_jobs() -> list[Job]`)
-- **[`GenericProvider`](file:///home/behzad/Projects/jobCrawler/jobhunt/providers/generic.py)**: Default implementation that routes to configured sources, applies keyword/location search parameters, handles pagination, and applies basic deduplication
-- **[`TheirStackProvider`](file:///home/behzad/Projects/jobCrawler/jobhunt/providers/theirstack.py)**: Specialised provider for TheirStack's company-tech-stack-based job search API
-- **[`ProviderRunner`](file:///home/behzad/Projects/jobCrawler/jobhunt/providers/runner.py)**: Concurrent executor that runs multiple providers in parallel using `ThreadPoolExecutor`, aggregates results, and handles errors per-provider
-- **[`BudgetTracker`](file:///home/behzad/Projects/jobCrawler/jobhunt/providers/budget.py)**: Monitors and enforces API call budgets across providers and sources to prevent runaway costs
-- **[`ProviderConfig`](file:///home/behzad/Projects/jobCrawler/jobhunt/providers/config.py)**: Loads and validates provider definitions from `providers.yaml`
+- **[`BaseProvider`](file:///home/behzad/Projects/jobCrawler/rolepulse/providers/base.py)**: Abstract class defining the provider interface (`fetch_jobs() -> list[Job]`)
+- **[`GenericProvider`](file:///home/behzad/Projects/jobCrawler/rolepulse/providers/generic.py)**: Default implementation that routes to configured sources, applies keyword/location search parameters, handles pagination, and applies basic deduplication
+- **[`TheirStackProvider`](file:///home/behzad/Projects/jobCrawler/rolepulse/providers/theirstack.py)**: Specialised provider for TheirStack's company-tech-stack-based job search API
+- **[`ProviderRunner`](file:///home/behzad/Projects/jobCrawler/rolepulse/providers/runner.py)**: Concurrent executor that runs multiple providers in parallel using `ThreadPoolExecutor`, aggregates results, and handles errors per-provider
+- **[`BudgetTracker`](file:///home/behzad/Projects/jobCrawler/rolepulse/providers/budget.py)**: Monitors and enforces API call budgets across providers and sources to prevent runaway costs
+- **[`ProviderConfig`](file:///home/behzad/Projects/jobCrawler/rolepulse/providers/config.py)**: Loads and validates provider definitions from `providers.yaml`
 
 ### `providers.yaml` Structure
 
@@ -376,7 +375,7 @@ providers:
 
 ## Domain Logic — Tracks, Scoring, Quality & Filters
 
-### Career Tracks ([`tracks.py`](file:///home/behzad/Projects/jobCrawler/jobhunt/domain/tracks.py))
+### Career Tracks ([`tracks.py`](file:///home/behzad/Projects/jobCrawler/rolepulse/domain/tracks.py))
 
 Defines career tracks with associated keywords for automatic job classification:
 
@@ -392,7 +391,7 @@ Defines career tracks with associated keywords for automatic job classification:
 
 Each track has **positive keywords** (boost score) and **negative keywords** (reduce score). Jobs are assigned to the best-matching track.
 
-### Scoring Engine ([`scoring.py`](file:///home/behzad/Projects/jobCrawler/jobhunt/domain/scoring.py))
+### Scoring Engine ([`scoring.py`](file:///home/behzad/Projects/jobCrawler/rolepulse/domain/scoring.py))
 
 Computes a **0–100 relevance score** for each job based on weighted factors:
 
@@ -405,7 +404,7 @@ Computes a **0–100 relevance score** for each job based on weighted factors:
 | Recency | Configurable | Newer postings score higher |
 | Company signals | Configurable | Known good/bad company lists |
 
-### Quality Checks ([`quality.py`](file:///home/behzad/Projects/jobCrawler/jobhunt/domain/quality.py))
+### Quality Checks ([`quality.py`](file:///home/behzad/Projects/jobCrawler/rolepulse/domain/quality.py))
 
 Validates job data completeness and flags issues:
 
@@ -414,7 +413,7 @@ Validates job data completeness and flags issues:
 - Duplicate detection
 - Spam/scam indicators
 
-### Filters ([`filters.py`](file:///home/behzad/Projects/jobCrawler/jobhunt/domain/filters.py))
+### Filters ([`filters.py`](file:///home/behzad/Projects/jobCrawler/rolepulse/domain/filters.py))
 
 Post-scrape filtering to remove unwanted jobs:
 
@@ -427,17 +426,17 @@ Post-scrape filtering to remove unwanted jobs:
 
 ## LLM Enrichment Pipeline
 
-The LLM module ([`jobhunt/llm/`](file:///home/behzad/Projects/jobCrawler/jobhunt/llm)) uses OpenAI-compatible APIs to enhance job data.
+The LLM module ([`rolepulse/llm/`](file:///home/behzad/Projects/jobCrawler/rolepulse/llm)) uses OpenAI-compatible APIs to enhance job data.
 
 ### Components
 
 | File | Purpose |
 |---|---|
-| [`client.py`](file:///home/behzad/Projects/jobCrawler/jobhunt/llm/client.py) | OpenAI API wrapper with retry logic, rate limiting, and error handling. Supports custom `base_url` for alternative providers. |
-| [`enrich.py`](file:///home/behzad/Projects/jobCrawler/jobhunt/llm/enrich.py) | Main enrichment engine. Sends job descriptions to LLM for structured analysis. Extracts summary, pros/cons, seniority, required skills, and red flags. Processes jobs in batches with concurrency control. |
-| [`cv.py`](file:///home/behzad/Projects/jobCrawler/jobhunt/llm/cv.py) | CV/resume matching. Loads user's CV, compares against job requirements, and generates a fit score (0–100) with reasoning. |
-| [`estimate.py`](file:///home/behzad/Projects/jobCrawler/jobhunt/llm/estimate.py) | Cost estimation before running enrichment. Calculates expected token usage and USD cost based on job count and average description length. |
-| [`prompts.py`](file:///home/behzad/Projects/jobCrawler/jobhunt/llm/prompts.py) | Jinja2-style prompt templates for job analysis, CV matching, and structured output formatting. |
+| [`client.py`](file:///home/behzad/Projects/jobCrawler/rolepulse/llm/client.py) | OpenAI API wrapper with retry logic, rate limiting, and error handling. Supports custom `base_url` for alternative providers. |
+| [`enrich.py`](file:///home/behzad/Projects/jobCrawler/rolepulse/llm/enrich.py) | Main enrichment engine. Sends job descriptions to LLM for structured analysis. Extracts summary, pros/cons, seniority, required skills, and red flags. Processes jobs in batches with concurrency control. |
+| [`cv.py`](file:///home/behzad/Projects/jobCrawler/rolepulse/llm/cv.py) | CV/resume matching. Loads user's CV, compares against job requirements, and generates a fit score (0–100) with reasoning. |
+| [`estimate.py`](file:///home/behzad/Projects/jobCrawler/rolepulse/llm/estimate.py) | Cost estimation before running enrichment. Calculates expected token usage and USD cost based on job count and average description length. |
+| [`prompts.py`](file:///home/behzad/Projects/jobCrawler/rolepulse/llm/prompts.py) | Jinja2-style prompt templates for job analysis, CV matching, and structured output formatting. |
 
 ### Enrichment Flow
 
@@ -457,14 +456,14 @@ flowchart LR
 
 ## Storage Layer
 
-### Database ([`database.py`](file:///home/behzad/Projects/jobCrawler/jobhunt/storage/database.py))
+### Database ([`database.py`](file:///home/behzad/Projects/jobCrawler/rolepulse/storage/database.py))
 
 - **SQLite** backend via Python's built-in `sqlite3`
 - Connection pooling and context manager pattern
 - Automatic schema creation/migration on first run
 - WAL mode for concurrent read access
 
-### Repository ([`repository.py`](file:///home/behzad/Projects/jobCrawler/jobhunt/storage/repository.py))
+### Repository ([`repository.py`](file:///home/behzad/Projects/jobCrawler/rolepulse/storage/repository.py))
 
 The `JobRepository` class provides the data access layer:
 
@@ -485,7 +484,7 @@ The `JobRepository` class provides the data access layer:
 
 ## Exporters
 
-### Google Sheets ([`google_sheets.py`](file:///home/behzad/Projects/jobCrawler/jobhunt/exporters/google_sheets.py))
+### Google Sheets ([`google_sheets.py`](file:///home/behzad/Projects/jobCrawler/rolepulse/exporters/google_sheets.py))
 
 - Uses Google Sheets API v4 via `gspread` + service account credentials
 - Manages worksheet tabs per career track
@@ -493,13 +492,13 @@ The `JobRepository` class provides the data access layer:
 - Formats cells: hyperlinks, conditional coloring by score, frozen headers
 - Handles API rate limits with exponential backoff
 
-### CSV Export ([`csv_export.py`](file:///home/behzad/Projects/jobCrawler/jobhunt/exporters/csv_export.py))
+### CSV Export ([`csv_export.py`](file:///home/behzad/Projects/jobCrawler/rolepulse/exporters/csv_export.py))
 
 - Exports to timestamped CSV files in `output/` directory
 - Configurable columns and sort order
 - Supports filtered exports (by track, score threshold, date range)
 
-### HTML Report ([`html_export.py`](file:///home/behzad/Projects/jobCrawler/jobhunt/exporters/html_export.py))
+### HTML Report ([`html_export.py`](file:///home/behzad/Projects/jobCrawler/rolepulse/exporters/html_export.py))
 
 - Generates self-contained HTML reports with embedded CSS
 - Sortable/filterable table view
@@ -510,7 +509,7 @@ The `JobRepository` class provides the data access layer:
 
 ## Notifications
 
-### Telegram Bot ([`telegram.py`](file:///home/behzad/Projects/jobCrawler/jobhunt/notifiers/telegram.py))
+### Telegram Bot ([`telegram.py`](file:///home/behzad/Projects/jobCrawler/rolepulse/notifiers/telegram.py))
 
 - Sends formatted job summaries to a Telegram chat via Bot API
 - Message formatting: title, company, location, score, track, URL
@@ -524,7 +523,7 @@ The `JobRepository` class provides the data access layer:
 
 ## Pipeline Orchestration
 
-The [`pipeline.py`](file:///home/behzad/Projects/jobCrawler/jobhunt/pipeline.py) module ties everything together:
+The [`pipeline.py`](file:///home/behzad/Projects/jobCrawler/rolepulse/pipeline.py) module ties everything together:
 
 ```mermaid
 flowchart TB
@@ -542,7 +541,7 @@ flowchart TB
 
 ### Pipeline Steps in Detail
 
-1. **Preflight** ([`preflight.py`](file:///home/behzad/Projects/jobCrawler/jobhunt/preflight.py)): Validates config, checks API keys, tests database connectivity, verifies network access
+1. **Preflight** ([`preflight.py`](file:///home/behzad/Projects/jobCrawler/rolepulse/preflight.py)): Validates config, checks API keys, tests database connectivity, verifies network access
 2. **Fetch**: `ProviderRunner` executes all configured providers concurrently
 3. **Quality**: Flags incomplete or suspect job data
 4. **Track Assignment**: Classifies each job into a career track
@@ -558,24 +557,24 @@ flowchart TB
 
 ## CLI Interface
 
-The CLI ([`cli.py`](file:///home/behzad/Projects/jobCrawler/jobhunt/cli.py)) is built with [Typer](https://typer.tiangolo.com/) and provides these commands:
+The CLI ([`cli.py`](file:///home/behzad/Projects/jobCrawler/rolepulse/cli.py)) is built with [Typer](https://typer.tiangolo.com/) and provides these commands:
 
 | Command | Description |
 |---|---|
-| `jobhunt run` | Execute the full pipeline (fetch → enrich → export → notify) |
-| `jobhunt fetch` | Only fetch jobs from sources (no enrichment/export) |
-| `jobhunt enrich` | Run LLM enrichment on stored un-enriched jobs |
-| `jobhunt export` | Export stored jobs to configured outputs |
-| `jobhunt notify` | Send notifications for unseen jobs |
-| `jobhunt stats` | Show database statistics |
-| `jobhunt search <query>` | Search jobs by keyword |
-| `jobhunt list-sources` | Show all available and enabled sources |
-| `jobhunt list-providers` | Show configured providers from YAML |
-| `jobhunt preflight` | Run configuration/connectivity checks |
-| `jobhunt estimate` | Estimate LLM cost for pending enrichment |
-| `jobhunt purge` | Remove old jobs (default: >90 days) |
-| `jobhunt rebuild-sheet` | Full rebuild of Google Sheet from database |
-| `jobhunt version` | Show version information |
+| `rolepulse run` | Execute the full pipeline (fetch → enrich → export → notify) |
+| `rolepulse fetch` | Only fetch jobs from sources (no enrichment/export) |
+| `rolepulse enrich` | Run LLM enrichment on stored un-enriched jobs |
+| `rolepulse export` | Export stored jobs to configured outputs |
+| `rolepulse notify` | Send notifications for unseen jobs |
+| `rolepulse stats` | Show database statistics |
+| `rolepulse search <query>` | Search jobs by keyword |
+| `rolepulse list-sources` | Show all available and enabled sources |
+| `rolepulse list-providers` | Show configured providers from YAML |
+| `rolepulse preflight` | Run configuration/connectivity checks |
+| `rolepulse estimate` | Estimate LLM cost for pending enrichment |
+| `rolepulse purge` | Remove old jobs (default: >90 days) |
+| `rolepulse rebuild-sheet` | Full rebuild of Google Sheet from database |
+| `rolepulse version` | Show version information |
 
 ### Usage
 
@@ -584,25 +583,25 @@ The CLI ([`cli.py`](file:///home/behzad/Projects/jobCrawler/jobhunt/cli.py)) is 
 pip install -e .
 
 # Run the full pipeline
-jobhunt run
+rolepulse run
 
 # Run with specific options
-jobhunt run --tracks backend,devops --dry-run --verbose
+rolepulse run --tracks backend,devops --dry-run --verbose
 
 # Fetch only, no enrichment
-jobhunt fetch --sources remotive,adzuna
+rolepulse fetch --sources remotive,adzuna
 
 # Search stored jobs
-jobhunt search "python senior remote"
+rolepulse search "python senior remote"
 
 # Check configuration
-jobhunt preflight
+rolepulse preflight
 
 # Estimate LLM costs
-jobhunt estimate
+rolepulse estimate
 
 # Run via module
-python -m jobhunt run
+python -m rolepulse run
 ```
 
 ---
@@ -613,8 +612,8 @@ python -m jobhunt run
 
 The project ships with systemd units for automated daily runs:
 
-- [`jobhunt.service`](file:///home/behzad/Projects/jobCrawler/systemd/jobhunt.service): Oneshot service that runs the pipeline
-- [`jobhunt.timer`](file:///home/behzad/Projects/jobCrawler/systemd/jobhunt.timer): Daily timer (default: 08:00 UTC)
+- [`rolepulse.service`](file:///home/behzad/Projects/jobCrawler/systemd/rolepulse.service): Oneshot service that runs the pipeline
+- [`rolepulse.timer`](file:///home/behzad/Projects/jobCrawler/systemd/rolepulse.timer): Daily timer (default: 08:00 UTC)
 
 ### Deployment Scripts
 
@@ -640,7 +639,7 @@ Full deployment instructions are in [`DEPLOY.md`](file:///home/behzad/Projects/j
 |---|---|---|---|
 | `DB_PATH` | No | `data/jobs.db` | SQLite database path |
 | `LOG_LEVEL` | No | `INFO` | Logging verbosity |
-| `LOG_FILE` | No | `logs/jobhunt.log` | Log file path |
+| `LOG_FILE` | No | `logs/rolepulse.log` | Log file path |
 | `DRY_RUN` | No | `false` | Skip writes (testing) |
 
 ### LLM Configuration
@@ -705,7 +704,7 @@ From [`requirements.txt`](file:///home/behzad/Projects/jobCrawler/requirements.t
 
 ### Package Info ([`pyproject.toml`](file:///home/behzad/Projects/jobCrawler/pyproject.toml))
 
-- **Name**: `jobhunt`
+- **Name**: `rolepulse`
 - **Python**: `>=3.11`
-- **Entry point**: `jobhunt = jobhunt.cli:app`
+- **Entry point**: `rolepulse = rolepulse.cli:app`
 - **Install**: `pip install -e .`
