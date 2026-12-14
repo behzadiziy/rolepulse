@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from .common.dates import age_days, age_label, parse_date
-from .common.text import clean, join_tags
+from .common.text import clean, clean_multiline, join_tags
 
 DESCRIPTION_LIMIT = 3000
 
@@ -65,6 +65,11 @@ class Job:
     fit_verdict: str = ""
     cv_gaps: list = field(default_factory=list)
 
+    # Structured crawl-time metadata (populated by sources like RemoteYeah, not persisted).
+    raw_locations: list[str] = field(default_factory=list)
+    location_type: str = ""
+    employment_types: list[str] = field(default_factory=list)
+
     @property
     def age_days(self) -> int:
         return age_days(self.posted_at)
@@ -88,6 +93,10 @@ def make_job(
     description="",
     posted="",
     tags=None,
+    *,
+    raw_locations=None,
+    location_type: str = "",
+    employment_types=None,
 ) -> Job:
     """Normalise one raw source payload into a Job.
 
@@ -100,8 +109,11 @@ def make_job(
         company=clean(company),
         url=(url or "").strip(),
         location=clean(location),
-        description=clean(description)[:DESCRIPTION_LIMIT],
+        description=clean_multiline(description)[:DESCRIPTION_LIMIT],
         tags=join_tags(tags),
         posted_raw=str(posted or ""),
         posted_at=parse_date(posted),
+        raw_locations=[clean(loc) for loc in (raw_locations or []) if clean(loc)],
+        location_type=clean(location_type),
+        employment_types=[clean(emp) for emp in (employment_types or []) if clean(emp)],
     )

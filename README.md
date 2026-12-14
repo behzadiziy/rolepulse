@@ -1,6 +1,6 @@
 # jobhunt
 
-Multi-track job aggregator. Watches 16 job boards plus every company ATS
+Multi-track job aggregator. Watches 17 job boards (including RemoteYeah) plus every company ATS
 board it discovers for itself, scores every posting
 against four career tracks, stores what it has seen in SQLite so nothing is
 ever reported twice, and pushes a CSV of the new matches to Telegram once a
@@ -53,6 +53,7 @@ jobhunt/
 │   ├── weworkremotely.py  djinni.py  hackernews.py
 │   ├── themuse.py  workingnomads.py  landingjobs.py  reddit.py
 │   ├── hnfreelance.py   the HN contract-work thread
+│   ├── remoteyeah.py    RemoteYeah category scraper (JSON-LD + curl_cffi)
 │   ├── adzuna.py  usajobs.py  findwork.py     (free key required)
 │   ├── ats.py           Greenhouse / Lever / Ashby / Workable
 │   ├── ats_extra.py     SmartRecruiters / Recruitee / Personio
@@ -362,6 +363,7 @@ python3 -m jobhunt run --region any     # drop the US region filter
 python3 -m jobhunt run --max-age 7      # only jobs posted this week
 python3 -m jobhunt run --no-sheet       # skip the sheet sync
 python3 -m jobhunt run --no-export      # skip local html/csv files
+python3 -m jobhunt run --no-strict-filters  # disable strict language/W2/hybrid/state filters
 
 python3 -m jobhunt sources              # every board, and why any is off
 python3 -m jobhunt llm --estimate       # dry-run LLM cost; sends nothing
@@ -594,6 +596,26 @@ the token:
 ```bash
 python3 -m jobhunt check-ats greenhouse:someshop
 ```
+
+### RemoteYeah & strict filters
+
+`jobhunt/sources/remoteyeah.py` scrapes `remoteyeah.com/remote-<role>-jobs`
+using `curl_cffi` (`chrome120` TLS impersonation), extracts schema.org
+`JobPosting` JSON-LD (exact `datePosted`, `applicantLocationRequirements`,
+`jobLocationType`, `employmentType`, `skills`, and `description`) with HTML
+fallbacks, and stops pagination once it hits a URL already stored in SQLite.
+
+Configure via `.env`:
+- `JOBHUNT_REMOTEYEAH_ROLES` (default: `PHP,Laravel,DevOps Engineer,Machine Learning`)
+- `JOBHUNT_REMOTEYEAH_MAX_PAGES` (default: `3`, `0` = unlimited)
+- `JOBHUNT_REMOTEYEAH_DELAY` (default: `1.0` seconds between requests)
+- `JOBHUNT_STRICT_FILTERS` (default: `1`; disable per-run with `--no-strict-filters`)
+
+When strict filters are enabled (`jobhunt/domain/filters.py`), postings are also
+checked against conservative rules ported from RemoteYeah:
+- **Location & work-mode**: excludes non-`TELECOMMUTE` `jobLocationType`, hybrid/on-site descriptions (unless "or fully remote" / "remote/hybrid" is offered), non-US title regions, and (when `JOBHUNT_REGION=us`) non-US locations or US state restrictions excluding Illinois.
+- **Language**: excludes postings requiring non-English fluency or written primarily in French, Spanish, German, or Portuguese (while allowing "nice to have" / "a plus").
+- **Employment type**: excludes explicit W2-only, direct-hire, or permanent-employee roles while allowing contract, 1099/C2C, and general full-time roles.
 
 ---
 

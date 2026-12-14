@@ -6,12 +6,52 @@ normalised to timezone-aware UTC datetimes here so the rest of the codebase
 never has to care.
 """
 
-from datetime import datetime, timezone
+import re
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 
 UNKNOWN_AGE = 999
 
 _FALLBACK_FORMATS = ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d", "%Y/%m/%d")
+
+# A month/year in "N months ago" is approximate; 30/365 days keeps the math predictable.
+_UNIT_SECONDS = {
+    "second": 1,
+    "sec": 1,
+    "minute": 60,
+    "min": 60,
+    "hour": 3600,
+    "hr": 3600,
+    "day": 86400,
+    "week": 7 * 86400,
+    "month": 30 * 86400,
+    "year": 365 * 86400,
+}
+_RELATIVE_RE = re.compile(
+    r"\b(\d+|an?|one)\s*(second|sec|minute|min|hour|hr|day|week|month|year)s?\s+ago\b",
+    re.IGNORECASE,
+)
+
+
+def parse_relative(text: str | None, now: datetime | None = None) -> datetime | None:
+    """Convert 'Posted 1 month ago' / '3 weeks ago' / 'yesterday' to a UTC datetime."""
+    if not text:
+        return None
+    if now is None:
+        ref = now_utc()
+    else:
+        ref = now.astimezone(timezone.utc) if now.tzinfo else now.replace(tzinfo=timezone.utc)
+    lowered = " ".join(str(text).lower().split())
+    if re.search(r"\b(just now|today|moments? ago)\b", lowered):
+        return ref
+    if re.search(r"\byesterday\b", lowered):
+        return ref - timedelta(days=1)
+    match = _RELATIVE_RE.search(lowered)
+    if not match:
+        return None
+    amount_text, unit = match.group(1), match.group(2).lower()
+    amount = int(amount_text) if amount_text.isdigit() else 1
+    return ref - timedelta(seconds=amount * _UNIT_SECONDS[unit])
 
 
 def parse_date(value) -> datetime | None:
@@ -51,7 +91,7 @@ def parse_date(value) -> datetime | None:
         except ValueError:
             continue
 
-    return None
+    return parse_relative(text)
 
 
 def now_utc() -> datetime:

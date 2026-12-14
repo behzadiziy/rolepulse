@@ -155,8 +155,16 @@ class Settings:
     per_track: int = 25
     max_age_days: int = 0  # 0 = no limit
     remote_only: set = field(default_factory=set)  # empty = no filter
+    strict_filters: bool = True
     sort_mode: str = "smart"
     required_locations: list[str] = field(default_factory=list)
+
+    # RemoteYeah crawler options
+    remoteyeah_roles: list[str] = field(
+        default_factory=lambda: ["PHP", "Laravel", "DevOps Engineer", "Machine Learning"]
+    )
+    remoteyeah_max_pages: int = 3
+    remoteyeah_delay: float = 1.0
 
     # Paths
     db_path: Path = DATA_DIR / "jobs.db"
@@ -177,8 +185,19 @@ class Settings:
         settings.min_score = _env_int("JOBHUNT_MIN_SCORE", settings.min_score)
         settings.max_age_days = _env_int("JOBHUNT_MAX_AGE_DAYS", settings.max_age_days)
         settings.remote_only = {v.lower() for v in _env_list("JOBHUNT_REMOTE_ONLY")}
+        settings.strict_filters = _env_flag("JOBHUNT_STRICT_FILTERS", settings.strict_filters)
         settings.timeout = _env_int("JOBHUNT_TIMEOUT", settings.timeout)
         settings.max_workers = _env_int("JOBHUNT_MAX_WORKERS", settings.max_workers)
+
+        roles = _env_list("JOBHUNT_REMOTEYEAH_ROLES") or _env_list("TARGET_ROLES")
+        if roles:
+            settings.remoteyeah_roles = roles
+        settings.remoteyeah_max_pages = _env_int(
+            "JOBHUNT_REMOTEYEAH_MAX_PAGES", settings.remoteyeah_max_pages
+        )
+        settings.remoteyeah_delay = _env_float(
+            "JOBHUNT_REMOTEYEAH_DELAY", settings.remoteyeah_delay
+        )
 
         if db := os.environ.get("JOBHUNT_DB_PATH"):
             settings.db_path = Path(db).expanduser()

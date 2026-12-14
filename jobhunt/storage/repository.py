@@ -42,6 +42,16 @@ class JobRepository:
         rows = self.conn.execute("SELECT fingerprint FROM jobs")
         return {row["fingerprint"] for row in rows}
 
+    def known_urls(self, source: str | None = None) -> set[str]:
+        """Return non-empty stored job URLs, optionally filtered by source name."""
+        if source:
+            rows = self.conn.execute(
+                "SELECT url FROM jobs WHERE url != '' AND source = ?", (source,)
+            )
+        else:
+            rows = self.conn.execute("SELECT url FROM jobs WHERE url != ''")
+        return {row["url"] for row in rows}
+
     def partition(self, jobs: list[Job]) -> tuple[list[Job], list[Job]]:
         """Split a scraped batch into (new, already-known).
 

@@ -1,41 +1,56 @@
+"""Tests for relative date parsing and strict location/language/employment filters."""
+
+import sys
 from datetime import date, datetime, timezone
+from pathlib import Path
 
 import pytest
 
-from remoteyeah.dates import parse_relative, parse_sheet_date, resolve_posted_date
-from remoteyeah.filters import (
-    Job,
-    check_age,
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from jobhunt.common.dates import parse_date, parse_relative  # noqa: E402
+from jobhunt.domain import filters  # noqa: E402
+from jobhunt.domain.filters import (  # noqa: E402
     check_employment,
     check_language,
     check_location,
-    dedup_key,
-    evaluate,
-    pick_newest,
-    route_categories,
+    exclusion_reasons,
 )
+from jobhunt.models import Job, make_job  # noqa: E402
 
-TODAY = date(2026, 11, 19)
 NOW = datetime(2026, 11, 19, 12, 0, tzinfo=timezone.utc)
 
 
-def job(**kwargs) -> Job:
+def build_job(**kwargs) -> Job:
     defaults = dict(
-        job_id="remote-devops-engineer-acme",
+        source="RemoteYeah",
         title="Remote DevOps Engineer",
         company="Acme",
-        posted_date=date(2026, 11, 10),
-        locations=["United States"],
+        url="https://remoteyeah.com/jobs/remote-devops-engineer-acme",
+        location="United States",
+        description="We build things. You will automate kubernetes infrastructure.",
+        tags=["AWS", "Terraform", "DevOps"],
+        raw_locations=["United States"],
         location_type="TELECOMMUTE",
         employment_types=["FULL_TIME"],
-        description="We build things. You will automate infrastructure.",
-        skills=["AWS", "Terraform"],
     )
     defaults.update(kwargs)
-    return Job(**defaults)
+    return make_job(
+        defaults["source"],
+        defaults["title"],
+        defaults["company"],
+        defaults["url"],
+        location=defaults["location"],
+        description=defaults["description"],
+        posted=defaults.get("posted", ""),
+        tags=defaults["tags"],
+        raw_locations=defaults["raw_locations"],
+        location_type=defaults["location_type"],
+        employment_types=defaults["employment_types"],
+    )
 
 
-# --------------------------------------------------------------------------- dates
+# ── relative dates ───────────────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize(
@@ -50,49 +65,60 @@ def job(**kwargs) -> Job:
         ("Posted yesterday", date(2026, 11, 18)),
         ("Posted just now", date(2026, 11, 19)),
         ("Recent", None),
+        ("sometime last week", None),
         ("", None),
     ],
 )
 def test_parse_relative(text, expected):
-    assert parse_relative(text, NOW) == expected
+    parsed = parse_relative(text, NOW)
+    assert (parsed.date() if parsed else None) == expected
 
 
-def test_resolve_prefers_exact_date_over_relative_text():
-    assert resolve_posted_date("2026-07-06T14:31:19+00:00", "4 months ago", NOW) == (date(2026, 7, 6), "datePosted")
-    assert resolve_posted_date("", "3 weeks ago", NOW) == (date(2026, 10, 29), "relative")
-    assert resolve_posted_date(None, "Recent", NOW) == (None, "unknown")
+def test_parse_date_falls_back_to_relative_strings():
+    assert parse_date("3 days ago") is not None
+    assert parse_date("yesterday") is not None
+    assert parse_date("sometime last week") is None
 
 
-def test_parse_sheet_date_formats():
-    assert parse_sheet_date("2026-06-15") == date(2026, 6, 15)
-    assert parse_sheet_date("6/15/2026") == date(2026, 6, 15)
-    assert parse_sheet_date(46188) == date(2026, 6, 15)  # Sheets serial number
-    assert parse_sheet_date("") is None
-    assert parse_sheet_date("not a date") is None
-
-
-# --------------------------------------------------------------------------- 1. location
+# ── 1. location & work-mode ──────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize(
     "locations",
-    [["United States"], ["Worldwide"], ["Anywhere"], ["Canada", "United States"], ["North America", "Canada", "United States"]],
+    [
+        ["United States"],
+        ["Worldwide"],
+        ["Anywhere"],
+        ["Canada", "United States"],
+        ["North America", "Canada", "United States"],
+    ],
 )
 def test_location_allowed(locations):
-    assert check_location(job(locations=locations)) is None
+    assert check_location(build_job(raw_locations=locations)) is None
 
 
 @pytest.mark.parametrize(
     "locations",
-    [["Latin America", "Mexico"], ["Canada"], ["Europe"], ["United Kingdom"], ["Brazil", "Colombia"], ["Philippines"]],
+    [
+        ["Latin America", "Mexico"],
+        ["Canada"],
+        ["Europe"],
+        ["United Kingdom"],
+        ["Brazil", "Colombia"],
+        ["Philippines"],
+    ],
 )
 def test_location_other_regions_excluded(locations):
-    assert check_location(job(locations=locations)).startswith("Location restricted to")
+    reason = check_location(build_job(raw_locations=locations))
+    assert reason is not None and reason.startswith("Location restricted to")
 
 
 def test_location_missing_or_not_remote():
-    assert check_location(job(locations=[])) == "Location requirement not stated"
-    assert "Not remote" in check_location(job(location_type="ONSITE"))
+    assert check_location(build_job(raw_locations=[])) == "Location requirement not stated"
+    # Non-RemoteYeah sources don't populate raw_locations and should not be dropped for that alone.
+    assert check_location(build_job(source="RemoteOK", raw_locations=[])) is None
+    reason = check_location(build_job(location_type="ONSITE"))
+    assert reason is not None and "Not remote" in reason
 
 
 @pytest.mark.parametrize(
@@ -107,11 +133,11 @@ def test_location_missing_or_not_remote():
     ],
 )
 def test_location_title_region_excluded_even_if_marked_worldwide(title):
-    assert check_location(job(title=title, locations=["Worldwide"])) is not None
+    assert check_location(build_job(title=title, raw_locations=["Worldwide"])) is not None
 
 
 def test_location_title_us_or_canada_kept():
-    assert check_location(job(title="Remote DevOps Engineer (US or Canada)")) is None
+    assert check_location(build_job(title="Remote DevOps Engineer (US or Canada)")) is None
 
 
 @pytest.mark.parametrize(
@@ -129,7 +155,7 @@ def test_location_title_us_or_canada_kept():
     ],
 )
 def test_location_hybrid_and_onsite_excluded(sentence):
-    assert check_location(job(description=sentence)) is not None
+    assert check_location(build_job(description=sentence)) is not None
 
 
 @pytest.mark.parametrize(
@@ -150,7 +176,7 @@ def test_location_hybrid_and_onsite_excluded(sentence):
     ],
 )
 def test_location_text_kept(sentence):
-    assert check_location(job(description=sentence)) is None
+    assert check_location(build_job(description=sentence)) is None
 
 
 @pytest.mark.parametrize(
@@ -163,10 +189,22 @@ def test_location_text_kept(sentence):
     ],
 )
 def test_location_state_restrictions_without_illinois_excluded(sentence):
-    assert check_location(job(description=sentence)) is not None
+    assert check_location(build_job(description=sentence)) is not None
 
 
-# --------------------------------------------------------------------------- 2. language
+def test_region_any_skips_us_and_illinois_restrictions():
+    job = build_job(
+        title="Remote DevOps Engineer (UK)",
+        raw_locations=["United Kingdom"],
+        description="Candidates must reside in Texas. Kubernetes.",
+    )
+    assert check_location(job, region="us") is not None
+    assert check_location(job, region="any") is None
+    # Hybrid/onsite still applies even with region="any".
+    assert check_location(build_job(description="This is an in-office position."), region="any") is not None
+
+
+# ── 2. language ──────────────────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize(
@@ -181,7 +219,8 @@ def test_location_state_restrictions_without_illinois_excluded(sentence):
     ],
 )
 def test_language_required_excluded(description, title):
-    assert check_language(job(description=description, title=title)).startswith("Requires")
+    reason = check_language(build_job(description=description, title=title))
+    assert reason is not None and reason.startswith("Requires")
 
 
 @pytest.mark.parametrize(
@@ -197,7 +236,7 @@ def test_language_required_excluded(description, title):
     ],
 )
 def test_language_kept(description):
-    assert check_language(job(description=description)) is None
+    assert check_language(build_job(description=description)) is None
 
 
 def test_language_description_written_in_french():
@@ -208,10 +247,10 @@ def test_language_description_written_in_french():
         "Nous offrons un environnement de travail flexible et une équipe dynamique pour vous accompagner "
         "dans votre carrière et dans le développement de vos compétences au sein de la société."
     )
-    assert check_language(job(description=french)) == "Description written in French"
+    assert check_language(build_job(description=french)) == "Description written in French"
 
 
-# --------------------------------------------------------------------------- 3. employment type
+# ── 3. employment type ───────────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize(
@@ -228,7 +267,7 @@ def test_language_description_written_in_french():
     ],
 )
 def test_employment_excluded(sentence):
-    assert check_employment(job(description=sentence)) is not None
+    assert check_employment(build_job(description=sentence)) is not None
 
 
 @pytest.mark.parametrize(
@@ -245,62 +284,24 @@ def test_employment_excluded(sentence):
     ],
 )
 def test_employment_kept(sentence):
-    assert check_employment(job(description=sentence)) is None
+    assert check_employment(build_job(description=sentence)) is None
 
 
 def test_employment_type_from_structured_data():
-    assert check_employment(job(employment_types=["FULL_TIME"])) is None
-    assert check_employment(job(employment_types=["CONTRACTOR"])) is None
-    assert check_employment(job(employment_types=[])) is None
-    assert check_employment(job(employment_types=["PERMANENT"])) is not None
+    assert check_employment(build_job(employment_types=["FULL_TIME"])) is None
+    assert check_employment(build_job(employment_types=["CONTRACTOR"])) is None
+    assert check_employment(build_job(employment_types=[])) is None
+    assert check_employment(build_job(employment_types=["PERMANENT"])) is not None
 
 
-# --------------------------------------------------------------------------- 4. age
+# ── end-to-end strict toggle ─────────────────────────────────────────────────
 
 
-def test_age():
-    assert check_age(job(posted_date=date(2026, 10, 20)), TODAY) is None  # exactly 30 days
-    assert check_age(job(posted_date=date(2026, 10, 19)), TODAY) == "Posted 31 days ago (more than 30)"
-    assert check_age(job(posted_date=None), TODAY) == "Posted date unknown"
-
-
-def test_evaluate_collects_every_reason():
-    bad = job(locations=["Brazil"], description="This is a W2 position.", posted_date=date(2026, 1, 1))
-    reasons = evaluate(bad, TODAY)
-    assert len(reasons) == 3
-    assert evaluate(job(), TODAY) == []
-
-
-# --------------------------------------------------------------------------- 5. duplicates & routing
-
-
-def test_dedup_key_ignores_case_punctuation_and_remote_prefix():
-    a = dedup_key("Bluelight Consulting", "Remote DevOps Engineer - Remote, Latin America")
-    b = dedup_key("bluelight consulting ", "DevOps Engineer – Remote, Latin America")
-    assert a == b
-    assert dedup_key("Acme", "Remote DevOps Engineer") != dedup_key("Acme", "Remote Senior DevOps Engineer")
-
-
-def test_pick_newest_by_date_then_suffix():
-    old = job(job_id="x-60", posted_date=date(2026, 6, 21))
-    new = job(job_id="x-62", posted_date=date(2026, 7, 6))
-    newest, older = pick_newest([old, new])
-    assert newest.job_id == "x-62" and older == [old]
-    same_a, same_b = job(job_id="y-7", posted_date=TODAY), job(job_id="y-14", posted_date=TODAY)
-    assert pick_newest([same_a, same_b])[0].job_id == "y-14"
-
-
-@pytest.mark.parametrize(
-    "title, skills, expected",
-    [
-        ("Remote DevOps Engineer", ["Blockchain", "Paid parental leave"], ["DevOps"]),
-        ("Remote Staff Python Engineer", ["Domain-driven design"], []),
-        ("Remote Senior Software Engineer - (PHP+Vue)", ["Vue.js"], ["PHP/Laravel"]),
-        ("Remote Fullstack PHP developer (Magento 2 + WordPress)", [], ["Magento", "PHP/Laravel"]),
-        ("Remote AI Engineer", [], ["AI"]),
-        ("Remote AI-first Full Stack Developer", [], ["AI"]),
-        ("Remote Backend Engineer", ["Machine Learning"], ["AI"]),
-    ],
-)
-def test_route_categories_whole_words_only(title, skills, expected):
-    assert route_categories(title, skills) == expected
+def test_passes_respects_strict_flag():
+    w2_job = build_job(
+        description="Remote DevOps Engineer with kubernetes. This is a W2 position.",
+    )
+    assert not filters.passes(w2_job, region="us", strict=True)
+    assert filters.passes(w2_job, region="us", strict=False)
+    assert any("W2" in r for r in exclusion_reasons(w2_job, region="us", strict=True))
+    assert exclusion_reasons(w2_job, region="us", strict=False) == []

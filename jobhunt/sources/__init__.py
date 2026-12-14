@@ -27,6 +27,7 @@ from .jobicy import Jobicy
 from .landingjobs import LandingJobs
 from .reddit import Reddit
 from .remoteok import RemoteOK
+from .remoteyeah import RemoteYeah, job_id_from_url
 from .remotive import Remotive
 from .themuse import TheMuse
 from .usajobs import USAJobs
@@ -52,6 +53,7 @@ BOARDS: dict = {
     "landingjobs": LandingJobs,
     "reddit": Reddit,
     "hnfreelance": HackerNewsFreelance,
+    "remoteyeah": RemoteYeah,
     # Free, key required — skipped when the key is absent.
     "adzuna": Adzuna,
     "usajobs": USAJobs,
@@ -99,12 +101,16 @@ def build_sources(
     # Quoted so the annotation is never evaluated: a bare `list | None` is a
     # runtime expression, and this is the one signature a 3.9 box would hit.
     discovered: "list | None" = None,
+    known_urls: "set[str] | None" = None,
 ) -> list[Source]:
     sources: list[Source] = []
     for slug, board in BOARDS.items():
         if not enabled(slug, settings) or board.unavailable(settings):
             continue
-        sources.append(board.build(client, settings))
+        source = board.build(client, settings)
+        if isinstance(source, RemoteYeah) and known_urls:
+            source.known_ids = {job_id_from_url(u) for u in known_urls if job_id_from_url(u)}
+        sources.append(source)
 
     ats_config = (
         ("greenhouse", settings.greenhouse_companies),

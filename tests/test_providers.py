@@ -390,8 +390,10 @@ def test_the_shipped_providers_yaml_lists_every_registered_provider():
                                    / "providers.yaml", environ={})
     assert note == ""
     assert {c.name for c in configs} == set(REGISTRY)
-    # Shipped off. Enabling one is a decision, not a default.
-    assert all(not c.enabled for c in configs)
+    # TheirStack is enabled in providers.yaml (commit c9c7ed1); all others stay off,
+    # and nothing is configured without environment keys.
+    assert {c.name for c in configs if c.enabled} == {"theirstack"}
+    assert all(not c.configured for c in configs)
 
 
 # ── TheirStack ───────────────────────────────────────────────────────────────

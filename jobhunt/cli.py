@@ -53,6 +53,8 @@ def build_parser() -> argparse.ArgumentParser:
                      help="send the status report to Telegram")
     run.add_argument("--no-export", action="store_true", help="skip writing local files")
     run.add_argument("--no-sheet", action="store_true", help="skip the Google Sheet sync")
+    run.add_argument("--no-strict-filters", action="store_true",
+                     help="disable strict language/W2/hybrid/state filters")
     run.add_argument("--providers", default=None,
                      help="only these third-party providers this run, comma-separated")
     run.add_argument("--free-only", action="store_true",
@@ -134,6 +136,8 @@ def apply_overrides(settings: Settings, args: argparse.Namespace) -> Settings:
         settings.only_providers = [p.strip() for p in providers.split(",") if p.strip()]
     if getattr(args, "free_only", False):
         settings.free_only = True
+    if getattr(args, "no_strict_filters", False):
+        settings.strict_filters = False
     return settings
 
 

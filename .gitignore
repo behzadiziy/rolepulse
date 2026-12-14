@@ -1,6 +1,7 @@
 # Secrets
 .env
 credentials/
+credentials.json
 *service-account*.json
 
 # Personal. The CVs are read by the LLM layer but have no business
@@ -14,6 +15,13 @@ logs/
 *.db
 *.db-wal
 *.db-shm
+*.sqlite
+*.sqlite3
+
+# Scrapy / crawler caches & logs
+.scrapy/
+*.log
+sync_report/
 
 # Legacy state file, superseded by the SQLite dedupe index
 seen_jobs.json
@@ -21,11 +29,22 @@ seen_jobs.json
 # Python
 __pycache__/
 *.py[cod]
+*$py.class
 .venv/
 venv/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
 *.egg-info/
+
+# IDE & OS files
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+
+# Scratch & temporary test samples
+samples/
 
 *.csv

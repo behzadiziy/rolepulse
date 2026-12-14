@@ -1,6 +1,8 @@
 # Runtime. Everything else is stdlib (sqlite3, csv, argparse,
 # concurrent.futures, xml.etree).
 requests>=2.31
+beautifulsoup4>=4.12
+curl-cffi>=0.7
 
 # Google Sheets sync. Service-account auth only — no browser, no refresh
 # token, which is what lets the 10:00 timer run unattended.

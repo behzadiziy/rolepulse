@@ -98,7 +98,12 @@ def match(jobs: list[Job], settings: Settings, track: str | None = None,
     """
     matched: list[Job] = []
     for job in jobs:
-        if not filters.passes(job, settings.region, settings.required_locations):
+        if not filters.passes(
+            job,
+            settings.region,
+            settings.required_locations,
+            strict=settings.strict_filters,
+        ):
             continue
         enrich(job, recall=recall)
         if job.track is None or job.score < max(settings.min_score, 1):
@@ -209,7 +214,13 @@ def run(
                 log.info("  [skip] %-30s %s", slug, reason)
 
             client = build_client(settings)
-            sources = build_sources(settings, client, repo.active_ats_boards())
+            known_urls = None if include_seen else repo.known_urls("RemoteYeah")
+            sources = build_sources(
+                settings,
+                client,
+                repo.active_ats_boards(),
+                known_urls=known_urls,
+            )
             log.info("Fetching %d sources...", len(sources))
 
             try:
